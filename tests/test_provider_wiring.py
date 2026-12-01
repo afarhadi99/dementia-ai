@@ -77,7 +77,7 @@ class ProviderWiringTest(unittest.IsolatedAsyncioTestCase):
 
         await voice.respond(
             "What should we chat about today?", [], profile=PROFILE,
-            memory_reply=lambda text, history, baseline: baseline, notes=lambda: ("I like tulips",),
+            memory_reply=lambda text, history, baseline: baseline, notes=lambda query: ("I like tulips",),
         )
         self.assertEqual(model.calls[0][0].notes, ("I like tulips",))
 

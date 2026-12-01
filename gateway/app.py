@@ -33,7 +33,9 @@ from .conversation import (
 )
 from .contacts import create_contacts_router
 from .households import HouseholdStore, check_mutation, create_household_router
+from .embeddings import create_embedder
 from .llm import create_companion_model
+from .memory_retrieval import NoteRetriever
 from .medications import create_medication_router
 from .personal_memory import TurnMemory, memory_router
 from .phone_config import PhoneConfig
@@ -177,6 +179,8 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
         application.state.settings = settings
         speech = create_speech_service(settings.speech)
         model = create_companion_model(settings.llm)
+        embedder = create_embedder(settings.embeddings)
+        application.state.note_retriever = NoteRetriever(embedder, settings.embeddings) if embedder else None
         application.state.speech = speech
         application.state.profile_voice = ProfileVoiceProvider(
             asr_path=os.getenv("DEMO_ASR_PATH", ""), voice_path=os.getenv("PIPER_VOICE_PATH", ""),
@@ -187,6 +191,8 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
             resources.push_async_callback(speech.aclose)
             if model is not None:
                 resources.push_async_callback(model.aclose)
+            if embedder is not None:
+                resources.callback(embedder.close)
             selected = provider
             if selected is None:
                 settings = ModalSettings.from_environment()
@@ -269,7 +275,8 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
         memory = None
         if context:
             authorize = partial(store.authorize, request=request)
-            memory = await run_in_threadpool(TurnMemory.open, store, authorize)
+            retriever = getattr(request.app.state, "note_retriever", None)
+            memory = await run_in_threadpool(TurnMemory.open, store, authorize, retriever)
         session_id, utterance = await read_browser_turn(request)
         voice = None
         if context:

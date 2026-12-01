@@ -14,12 +14,16 @@ services:
         value: daylily
       - key: LLM_PROVIDER
         value: auto
-      - key: ANTHROPIC_API_KEY
+      - key: MODAL_LLM_URL
+        sync: false
+      - key: MODAL_PROXY_TOKEN_ID
+        sync: false
+      - key: MODAL_PROXY_TOKEN_SECRET
         sync: false
       - key: LLM_MODEL
-        value: claude-opus-5-5
-      - key: LLM_EFFORT
-        value: low
+        sync: false
+      - key: VOYAGE_API_KEY
+        sync: false
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_VOICE_ID

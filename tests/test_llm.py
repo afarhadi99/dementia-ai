@@ -1,15 +1,15 @@
 import asyncio
+import json
 import re
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
-import anthropic
+import httpx
 
 from gateway import llm
 from gateway.llm import (
-    AnthropicCompanionModel,
     CompanionContext,
+    ModalCompanionModel,
     build_messages,
     clean_reply,
     create_companion_model,
@@ -17,7 +17,10 @@ from gateway.llm import (
 )
 from gateway.settings import LLMSettings
 
-ANTHROPIC = LLMSettings(provider="anthropic")
+MODAL = LLMSettings(
+    provider="modal", base_url="https://deepseek.example.modal.direct",
+    proxy_token_id="wk-test", proxy_token_secret="ws-test",
+)
 JUNE = CompanionContext(
     preferred_name="June",
     form_of_address="Mrs. Park",
@@ -27,80 +30,65 @@ JUNE = CompanionContext(
 )
 
 
-def text_response(text, stop_reason="end_turn"):
-    return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], stop_reason=stop_reason)
+def completion(content, finish_reason="stop"):
+    return {"choices": [{"index": 0, "finish_reason": finish_reason,
+                         "message": {"role": "assistant", "content": content}}]}
 
 
-class FakeClient:
-    """Records the keyword arguments of each call on both the plain and beta message endpoints."""
+class FakeServer:
+    """Records requests and answers with queued responses (or raises)."""
 
-    def __init__(self, response=None, error=None, delay=0.0):
-        self.calls = []
-        self.response = response if response is not None else text_response("That sounds lovely.")
+    def __init__(self, *responses, error=None, delay=0.0):
+        self.requests = []
+        self.responses = list(responses) or [httpx.Response(200, json=completion("That sounds lovely."))]
         self.error = error
         self.delay = delay
-        self.messages = SimpleNamespace(create=self._create("messages"))
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create("beta")))
 
-    def _create(self, endpoint):
-        async def create(**kwargs):
-            self.calls.append((endpoint, kwargs))
-            if self.delay:
-                await asyncio.sleep(self.delay)
-            if self.error is not None:
-                raise self.error
-            return self.response
-        return create
+    async def handle(self, request):
+        self.requests.append(request)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+        return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
 
 
-def reply(client, settings=ANTHROPIC, context=JUNE, history=None, text="What a nice day."):
-    model = AnthropicCompanionModel(settings, client=client)
-    return asyncio.run(model.reply(context, history or [], text))
+def reply(server, settings=MODAL, context=JUNE, history=None, text="What a nice day."):
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(server.handle)) as client:
+            model = ModalCompanionModel(settings, client=client)
+            return await model.reply(context, history or [], text)
+    return asyncio.run(run())
 
 
 class FactoryTest(unittest.TestCase):
     def test_no_model_when_provider_is_none(self):
         self.assertIsNone(create_companion_model(LLMSettings(provider="none")))
 
-    def test_anthropic_model_when_configured(self):
-        model = create_companion_model(LLMSettings(provider="anthropic", base_url="https://example.test"))
-        self.assertIsInstance(model, AnthropicCompanionModel)
+    def test_modal_model_when_configured(self):
+        model = create_companion_model(MODAL)
+        self.assertIsInstance(model, ModalCompanionModel)
         asyncio.run(model.aclose())
 
 
 class RequestTest(unittest.TestCase):
-    def test_opus_request_uses_effort_and_server_fallback(self):
-        client = FakeClient()
-        self.assertEqual(reply(client), "That sounds lovely.")
-        [(endpoint, kwargs)] = client.calls
-        self.assertEqual(endpoint, "beta")
-        self.assertEqual(kwargs["model"], "claude-opus-5-5")
-        self.assertEqual(kwargs["max_tokens"], 2048)
-        self.assertEqual(kwargs["output_config"], {"effort": "low"})
-        self.assertEqual(kwargs["betas"], ["server-side-fallback-2026-07-01"])
-        self.assertEqual(kwargs["fallbacks"], "default")
-        self.assertEqual(kwargs["system"], system_prompt(JUNE))
-        for absent in ("thinking", "temperature", "top_p", "top_k"):
-            self.assertNotIn(absent, kwargs)
-        self.assertEqual(kwargs["messages"][-1], {"role": "user", "content": "What a nice day."})
+    def test_request_is_an_openai_compatible_chat_completion(self):
+        server = FakeServer()
+        self.assertEqual(reply(server), "That sounds lovely.")
+        [request] = server.requests
+        self.assertEqual(str(request.url), "https://deepseek.example.modal.direct/v1/chat/completions")
+        self.assertEqual(request.headers["authorization"], "Bearer wk-test.ws-test")
+        body = json.loads(request.content)
+        self.assertEqual(body["model"], "deepseek-ai/DeepSeek-V4.1-Flash")
+        self.assertEqual(body["max_tokens"], 1024)
+        self.assertFalse(body["stream"])
+        self.assertEqual(body["messages"][0], {"role": "system", "content": system_prompt(JUNE)})
+        self.assertEqual(body["messages"][-1], {"role": "user", "content": "What a nice day."})
 
-    def test_fallback_models(self):
-        for model in ("claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2"):
-            client = FakeClient()
-            reply(client, LLMSettings(provider="anthropic", model=model, effort="medium"))
-            [(endpoint, kwargs)] = client.calls
-            self.assertEqual(endpoint, "beta", model)
-            self.assertEqual(kwargs["output_config"], {"effort": "medium"})
-
-    def test_other_models_use_plain_messages_without_fallbacks(self):
-        client = FakeClient()
-        reply(client, LLMSettings(provider="anthropic", model="claude-haiku-5-5"))
-        [(endpoint, kwargs)] = client.calls
-        self.assertEqual(endpoint, "messages")
-        self.assertEqual(kwargs["model"], "claude-haiku-5-5")
-        self.assertNotIn("betas", kwargs)
-        self.assertNotIn("fallbacks", kwargs)
-        self.assertNotIn("thinking", kwargs)
+    def test_configured_model_name_is_sent(self):
+        server = FakeServer()
+        reply(server, LLMSettings(**{**MODAL.__dict__, "model": "deepseek-v4-1-flash"}))
+        self.assertEqual(json.loads(server.requests[0].content)["model"], "deepseek-v4-1-flash")
 
     def test_history_is_trimmed_and_starts_with_the_person(self):
         history = []
@@ -120,53 +108,66 @@ class RequestTest(unittest.TestCase):
                          [{"role": "user", "content": "Hi"}])
 
     def test_blank_text_is_not_sent(self):
-        client = FakeClient()
-        self.assertIsNone(reply(client, text="   "))
-        self.assertEqual(client.calls, [])
+        server = FakeServer()
+        self.assertIsNone(reply(server, text="   "))
+        self.assertEqual(server.requests, [])
+
+    def test_rate_limit_is_retried_once_after_a_short_wait(self):
+        server = FakeServer(httpx.Response(429, headers={"retry-after": "0"}),
+                            httpx.Response(200, json=completion("Hello again.")))
+        self.assertEqual(reply(server), "Hello again.")
+        self.assertEqual(len(server.requests), 2)
+        long_wait = FakeServer(httpx.Response(429, headers={"retry-after": "30"}))
+        self.assertIsNone(reply(long_wait))
+        self.assertEqual(len(long_wait.requests), 1)
 
 
 class FailureTest(unittest.TestCase):
-    def test_refusal_and_truncation_fall_back(self):
-        for stop_reason in ("refusal", "max_tokens"):
-            client = FakeClient(text_response("Partial", stop_reason=stop_reason))
-            self.assertIsNone(reply(client), stop_reason)
+    def test_truncated_or_filtered_replies_fall_back(self):
+        for finish in ("length", "content_filter"):
+            self.assertIsNone(reply(FakeServer(httpx.Response(200, json=completion("Partial", finish)))), finish)
 
-    def test_sdk_and_unexpected_errors_fall_back(self):
-        for error in (anthropic.APIConnectionError(request=None), anthropic.APITimeoutError(request=None),
-                      RuntimeError("boom"), ValueError("bad")):
+    def test_http_errors_and_unexpected_errors_fall_back(self):
+        for status in (401, 404, 500, 503):
+            with self.subTest(status=status):
+                self.assertIsNone(reply(FakeServer(httpx.Response(status))))
+        for error in (httpx.ConnectError("down"), httpx.ReadTimeout("slow"), RuntimeError("boom")):
             with self.subTest(error=type(error).__name__):
                 with self.assertLogs("gateway.llm", "WARNING") as logs:
-                    self.assertIsNone(reply(FakeClient(error=error)))
+                    self.assertIsNone(reply(FakeServer(error=error)))
                 self.assertIn(type(error).__name__, logs.output[0])
 
+    def test_redirects_are_not_followed(self):
+        server = FakeServer(httpx.Response(302, headers={"location": "https://elsewhere.test/"}))
+        self.assertIsNone(reply(server))
+        self.assertEqual(len(server.requests), 1)
+
     def test_timeout_falls_back(self):
-        client = FakeClient(delay=5)
-        settings = LLMSettings(provider="anthropic", timeout_seconds=0.05)
+        settings = LLMSettings(**{**MODAL.__dict__, "timeout_seconds": 0.05})
         with patch.object(llm, "TIMEOUT_MARGIN_SECONDS", 0.0), self.assertLogs("gateway.llm", "WARNING") as logs:
-            self.assertIsNone(reply(client, settings))
+            self.assertIsNone(reply(FakeServer(delay=5), settings))
         self.assertIn("TimeoutError", logs.output[0])
 
     def test_logs_never_include_conversation_content(self):
         with self.assertLogs("gateway.llm", "INFO") as logs:
-            reply(FakeClient(text_response("x" * 1000)), text="My secret garden")
-            reply(FakeClient(error=RuntimeError("My secret garden")), text="My secret garden")
+            reply(FakeServer(httpx.Response(200, json=completion("x" * 1000))), text="My secret garden")
+            reply(FakeServer(error=RuntimeError("My secret garden")), text="My secret garden")
         output = "\n".join(logs.output)
-        for private in ("secret", "June", "Maya", "tomatoes", "Mrs. Park"):
+        for private in ("secret", "June", "Maya", "tomatoes", "Mrs. Park", "ws-test"):
             self.assertNotIn(private, output)
 
     def test_empty_and_odd_responses_fall_back(self):
-        self.assertIsNone(reply(FakeClient(text_response("   "))))
-        self.assertIsNone(reply(FakeClient(SimpleNamespace(content=None, stop_reason="end_turn"))))
-        only_thinking = SimpleNamespace(content=[SimpleNamespace(type="thinking", thinking="")], stop_reason="end_turn")
-        self.assertIsNone(reply(FakeClient(only_thinking)))
+        for body in (completion("   "), {"choices": []}, {"oops": True},
+                     {"choices": [{"finish_reason": "stop", "message": {"content": None}}]}):
+            with self.subTest(body=body):
+                self.assertIsNone(reply(FakeServer(httpx.Response(200, json=body))))
+        self.assertIsNone(reply(FakeServer(httpx.Response(200, content=b"not json"))))
 
-    def test_reads_only_text_blocks(self):
-        response = SimpleNamespace(stop_reason="end_turn", content=[
-            SimpleNamespace(type="thinking", thinking="private"),
-            SimpleNamespace(type="fallback"),
-            SimpleNamespace(type="text", text="Tell me about your garden."),
-        ])
-        self.assertEqual(reply(FakeClient(response)), "Tell me about your garden.")
+    def test_reasoning_is_never_spoken(self):
+        thinking = completion("<think>The user seems happy.</think>Tell me about your garden.")
+        self.assertEqual(reply(FakeServer(httpx.Response(200, json=thinking))), "Tell me about your garden.")
+        only_thinking = completion("<think>Just thinking.</think>")
+        self.assertIsNone(reply(FakeServer(httpx.Response(200, json=only_thinking))))
 
 
 class CleanupTest(unittest.TestCase):

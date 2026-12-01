@@ -60,7 +60,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 MemoryReply = Callable[[str, list[Message], str], str]
-NotesReader = Callable[[], tuple[str, ...]]
+NotesReader = Callable[[str], tuple[str, ...]]
 UNSURE_PREFIX = "I’m not sure about that"
 
 
@@ -208,7 +208,7 @@ class ProfileVoiceProvider:
         if self._model is None:
             return None
         try:
-            saved = await asyncio.to_thread(notes) if notes else ()
+            saved = await asyncio.to_thread(notes, transcript) if notes else ()
         except ConversationError:
             raise
         except Exception as error:  # noqa: BLE001 - The model can still answer without notes.

@@ -10,14 +10,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
-LLMProvider = Literal["none", "anthropic"]
+LLMProvider = Literal["none", "modal"]
 TTSProvider = Literal["none", "elevenlabs", "piper"]
 STTProvider = Literal["none", "elevenlabs", "local"]
+EmbeddingProvider = Literal["none", "voyage", "local"]
 
-DEFAULT_LLM_MODEL = "claude-opus-5-5"
+DEFAULT_LLM_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 DEFAULT_ELEVENLABS_TTS_MODEL = "eleven_flash_v2_5"
 DEFAULT_ELEVENLABS_STT_MODEL = "scribe_v2"
 DEFAULT_ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
+DEFAULT_VOYAGE_MODEL = "voyage-4-lite"
+DEFAULT_VOYAGE_BASE_URL = "https://api.voyageai.com"
+DEFAULT_LOCAL_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 
 
 class ConfigurationError(RuntimeError):
@@ -51,15 +55,19 @@ def _number(env: Mapping[str, str], name: str, default: float, low: float, high:
 @dataclass(frozen=True)
 class LLMSettings:
     """Open conversation turns. Rule-based replies (help, medicine, confirmed facts, memory
-    commands) always run first; the model only answers what those rules cannot."""
+    commands) always run first; the model only answers what those rules cannot.
+
+    The model is a Modal Model API (OpenAI-compatible chat completions) authenticated with a
+    Modal proxy token.
+    """
 
     provider: LLMProvider = "none"
     model: str = DEFAULT_LLM_MODEL
-    effort: Literal["low", "medium", "high"] = "low"
-    max_tokens: int = 2048
+    max_tokens: int = 1024
     timeout_seconds: float = 12.0
-    # The Anthropic SDK reads ANTHROPIC_API_KEY (or another credential source) itself.
     base_url: str = ""
+    proxy_token_id: str = field(default="", repr=False)
+    proxy_token_secret: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -79,9 +87,41 @@ class SpeechSettings:
 
 
 @dataclass(frozen=True)
+class EmbeddingSettings:
+    """Meaning-based recall of the person's own notes. Without a provider, recall stays keyword-only.
+
+    The thresholds are uncalibrated defaults; run scripts/eval_memory_recall.py with the chosen
+    provider and set them from its report before relying on semantic recall.
+    """
+
+    provider: EmbeddingProvider = "none"
+    voyage_api_key: str = field(default="", repr=False)
+    voyage_model: str = DEFAULT_VOYAGE_MODEL
+    voyage_base_url: str = DEFAULT_VOYAGE_BASE_URL
+    local_model: str = DEFAULT_LOCAL_EMBEDDING_MODEL
+    timeout_seconds: float = 4.0
+    semantic_weight: float = 0.6
+    min_score: float = 0.5
+    margin: float = 0.08
+    # Cosine similarity at or below this counts as unrelated. Short texts score well above zero
+    # with most models, so calibrate it per model.
+    semantic_floor: float = 0.2
+
+    @property
+    def model_id(self) -> str:
+        """Stored beside each vector so a change of provider or model re-embeds notes."""
+        if self.provider == "voyage":
+            return f"voyage:{self.voyage_model}"
+        if self.provider == "local":
+            return f"local:{self.local_model}"
+        return ""
+
+
+@dataclass(frozen=True)
 class Settings:
     llm: LLMSettings
     speech: SpeechSettings
+    embeddings: EmbeddingSettings = field(default_factory=EmbeddingSettings)
 
     def describe(self) -> dict:
         """A secret-free summary for /health and startup logs."""
@@ -89,29 +129,34 @@ class Settings:
             "llm": {"provider": self.llm.provider, "model": self.llm.model if self.llm.provider != "none" else None},
             "speech": {"tts": self.speech.tts_provider, "stt": self.speech.stt_provider,
                        "voice_speed": self.speech.voice_speed},
+            "memory_recall": {"embeddings": self.embeddings.provider,
+                              "model": self.embeddings.model_id or None},
         }
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     env = os.environ if env is None else env
 
-    llm_choice = _choice(env, "LLM_PROVIDER", ("auto", "none", "anthropic"))
-    has_anthropic_credential = any(_text(env, name) for name in (
-        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
-    ))
-    llm_provider: LLMProvider = (
-        "anthropic" if llm_choice == "anthropic" or (llm_choice == "auto" and has_anthropic_credential) else "none"
-    )
-    effort = _text(env, "LLM_EFFORT", "low").lower()
-    if effort not in ("low", "medium", "high"):
-        raise ConfigurationError("LLM_EFFORT must be low, medium or high.")
+    llm_choice = _choice(env, "LLM_PROVIDER", ("auto", "none", "modal"))
+    llm_url = _text(env, "MODAL_LLM_URL").rstrip("/")
+    token_id = _text(env, "MODAL_PROXY_TOKEN_ID")
+    token_secret = _text(env, "MODAL_PROXY_TOKEN_SECRET")
+    configured = bool(llm_url and token_id and token_secret)
+    if llm_choice == "modal" and not configured:
+        raise ConfigurationError(
+            "LLM_PROVIDER=modal needs MODAL_LLM_URL, MODAL_PROXY_TOKEN_ID and MODAL_PROXY_TOKEN_SECRET.")
+    if llm_choice == "auto" and any((llm_url, token_id, token_secret)) and not configured:
+        raise ConfigurationError("Set MODAL_LLM_URL, MODAL_PROXY_TOKEN_ID and MODAL_PROXY_TOKEN_SECRET together.")
+    if llm_url and not llm_url.startswith("https://"):
+        raise ConfigurationError("MODAL_LLM_URL must be the HTTPS service URL of the Modal Model API.")
     llm = LLMSettings(
-        provider=llm_provider,
+        provider="modal" if configured and llm_choice != "none" else "none",
         model=_text(env, "LLM_MODEL", DEFAULT_LLM_MODEL),
-        effort=effort,  # type: ignore[arg-type]
-        max_tokens=int(_number(env, "LLM_MAX_TOKENS", 2048, 256, 16000)),
+        max_tokens=int(_number(env, "LLM_MAX_TOKENS", 1024, 64, 16000)),
         timeout_seconds=_number(env, "LLM_TIMEOUT_SECONDS", 12.0, 1.0, 60.0),
-        base_url=_text(env, "ANTHROPIC_BASE_URL"),
+        base_url=llm_url,
+        proxy_token_id=token_id,
+        proxy_token_secret=token_secret,
     )
 
     eleven_key = _text(env, "ELEVENLABS_API_KEY")
@@ -152,4 +197,25 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         voice_speed=_number(env, "VOICE_SPEED", 0.9, 0.7, 1.2),
         timeout_seconds=_number(env, "SPEECH_TIMEOUT_SECONDS", 15.0, 1.0, 60.0),
     )
-    return Settings(llm=llm, speech=speech)
+    voyage_key = _text(env, "VOYAGE_API_KEY")
+    embed_choice = _choice(env, "EMBEDDINGS_PROVIDER", ("auto", "none", "voyage", "local"))
+    if embed_choice == "auto":
+        embed_choice = "voyage" if voyage_key else "none"
+    if embed_choice == "voyage" and not voyage_key:
+        raise ConfigurationError("EMBEDDINGS_PROVIDER=voyage needs VOYAGE_API_KEY.")
+    voyage_base = _text(env, "VOYAGE_BASE_URL", DEFAULT_VOYAGE_BASE_URL).rstrip("/")
+    if not voyage_base.startswith("https://"):
+        raise ConfigurationError("VOYAGE_BASE_URL must be an HTTPS URL.")
+    embeddings = EmbeddingSettings(
+        provider=embed_choice,  # type: ignore[arg-type]
+        voyage_api_key=voyage_key,
+        voyage_model=_text(env, "VOYAGE_MODEL", DEFAULT_VOYAGE_MODEL),
+        voyage_base_url=voyage_base,
+        local_model=_text(env, "LOCAL_EMBEDDING_MODEL", DEFAULT_LOCAL_EMBEDDING_MODEL),
+        timeout_seconds=_number(env, "EMBEDDINGS_TIMEOUT_SECONDS", 4.0, 0.5, 30.0),
+        semantic_weight=_number(env, "MEMORY_SEMANTIC_WEIGHT", 0.6, 0.0, 1.0),
+        min_score=_number(env, "MEMORY_MIN_SCORE", 0.5, 0.0, 1.0),
+        margin=_number(env, "MEMORY_SCORE_MARGIN", 0.08, 0.0, 0.5),
+        semantic_floor=_number(env, "MEMORY_SEMANTIC_FLOOR", 0.2, 0.0, 0.95),
+    )
+    return Settings(llm=llm, speech=speech, embeddings=embeddings)

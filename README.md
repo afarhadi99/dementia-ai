@@ -42,7 +42,7 @@ Set `MONGODB_DATABASE` before launching to choose the database. Family facts and
 
 Each household currently has one person's profile and can hold 200 notes of up to 300 characters each. Notes, timestamps, versions and a fingerprint of the source session stay in MongoDB. The app keeps the recent conversation in RAM and does not archive recordings or full chat transcripts. Anyone with access to an authorized paired browser can use that person's memories. Removing a note takes effect in the live database. Deletion from historical backups still needs an operational policy before a hosted pilot.
 
-Recall matches words, known variants and a small set of topics in the person's own notes. It can miss paraphrases and asks for clarification when several notes match equally. Confirmed family details take precedence. Medication schedules are managed separately from conversation memory.
+Recall matches words, known variants and a small set of topics in the person's own notes. With an embeddings provider configured (see [Configure providers](#configure-providers)), it also matches by meaning, so "What did I drive when I was young?" can find "My first car was a blue Beetle". Weak or tied evidence never becomes an answer: Daylily says it is not sure, or asks which note you mean. Measure recall with `python -m scripts.eval_memory_recall --mode both`, and tune the thresholds on the tuning split with `--sweep` before relying on it. Confirmed family details take precedence. Medication schedules are managed separately from conversation memory.
 
 ## Try a medication reminder
 
@@ -80,14 +80,15 @@ Copy [.env.example](.env.example) to `.env` for local development; `dev.py` load
 | Area | Variables | Without them |
 | --- | --- | --- |
 | Database | `MONGODB_URI`, `MONGODB_DATABASE` | Local replica set on port 27017 |
-| Conversation model | `ANTHROPIC_API_KEY`, `LLM_MODEL` (default `claude-opus-5-5`), `LLM_EFFORT` (default `low`), `LLM_TIMEOUT_SECONDS`, `LLM_PROVIDER` | Rule-based replies only |
+| Conversation model (Modal Model API) | `MODAL_LLM_URL`, `MODAL_PROXY_TOKEN_ID`, `MODAL_PROXY_TOKEN_SECRET`, `LLM_MODEL` (default `deepseek-ai/DeepSeek-V4.1-Flash`), `LLM_MAX_TOKENS`, `LLM_TIMEOUT_SECONDS`, `LLM_PROVIDER` | Rule-based replies only |
 | Speech | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_TTS_MODEL`, `ELEVENLABS_STT_MODEL`, `VOICE_SPEED` (default `0.9`), `TTS_PROVIDER`, `STT_PROVIDER` | Local Piper and faster-whisper if configured, otherwise captions and typed input |
+| Memory recall by meaning | `VOYAGE_API_KEY`, `VOYAGE_MODEL` (default `voyage-4-lite`), `EMBEDDINGS_PROVIDER`, `MEMORY_MIN_SCORE`, `MEMORY_SCORE_MARGIN`, `MEMORY_SEMANTIC_WEIGHT` | Keyword recall only |
 | Sample inference | `MODAL_INFERENCE_URL`, `MODAL_KEY`, `MODAL_SECRET` | Scripted sample with prerecorded clips |
 | Telephone | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `PHONE_PUBLIC_BASE_URL`, `PHONE_ALLOWED_NUMBERS`, `PHONE_OUTBOUND_ENABLED` | No phone line |
 
 **How the model is used.** Household conversations stay rule-based for every turn where precision matters: requests for help and emergencies (trusted contacts and 911), any question about medicine (caregiver or pharmacist), confirmed family facts, the person's name, and memory commands. The model only answers open conversation that those rules cannot, with a prompt that announces the AI identity, keeps to one short thought per turn, never corrects or quizzes, and uses only the confirmed details and the person's own saved notes. If the model times out, refuses, or mentions medicine, the companion falls back to its rule-based reply. The public sample stays scripted.
 
-**Provider data flows.** With a model configured, the turn's text, recent turns in the session, the person's preferred name, confirmed family names and relationships, trusted contact names and, with memory on, the person's saved notes are sent to Anthropic to generate the reply. Phone numbers, photos and medication schedules are never sent. With ElevenLabs configured, reply text and approved reminder wording are sent for synthesis, and microphone recordings are sent for transcription. Daylily does not store recordings or transcripts. Review each provider's retention terms before enrolling real households.
+**Provider data flows.** With a model configured, the turn's text, recent turns in the session, the person's preferred name, confirmed family names and relationships, trusted contact names and, with memory on, the person's saved notes are sent to the Modal Model API (DeepSeek V4.1 Flash by default) to generate the reply. Phone numbers, photos and medication schedules are never sent. With ElevenLabs configured, reply text and approved reminder wording are sent for synthesis, and microphone recordings are sent for transcription. With Voyage configured, the person's saved notes and their memory questions are sent to Voyage AI to compute embeddings; the resulting vectors are stored on each note and removed when the note is edited or deleted. Daylily does not store recordings or transcripts. Review each provider's retention terms before enrolling real households.
 
 ## Deploy to Render
 

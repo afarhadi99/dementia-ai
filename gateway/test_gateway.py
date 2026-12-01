@@ -84,7 +84,7 @@ class BrowserDemoTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/turn", json={"text": "Hello"}).status_code, 415)
         health = self.client.get("/health").json()
         self.assertEqual(health["status"], "ok")
-        self.assertEqual(set(health["providers"]), {"llm", "speech"})
+        self.assertLessEqual({"llm", "speech", "memory_recall"}, set(health["providers"]))
 
     def test_request_limit_applies_to_chunked_uploads(self):
         session_id = self.start()

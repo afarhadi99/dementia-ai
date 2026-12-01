@@ -14,6 +14,8 @@ from .conversation import ConversationError, Message
 from .household_store import Document, HouseholdIdentity, HouseholdStore, Transaction, now
 from .households import HouseholdRoute
 from .profile_voice import MEDICATION, MEDICATION_REPLY
+from .memory_retrieval import VECTOR_FIELDS, NoteRetriever, relevant
+from .settings import EmbeddingSettings
 
 MAX_NOTES = 200
 MAX_NOTE_LENGTH = 300
@@ -166,10 +168,14 @@ def participant_access(store, db, identity):
     return identity.can_use_memory(mode), consent["id"]
 
 
-def notes_for(db: Transaction, household: str) -> list[Document]:
+NOTE_FIELDS = ["id", "content", "created_at", "updated_at", "version"]
+UNSET_VECTOR = {"embedding": "", "embedding_model": "", "embedding_version": ""}
+
+
+def notes_for(db: Transaction, household: str, *, with_vectors: bool = False) -> list[Document]:
+    fields = NOTE_FIELDS + VECTOR_FIELDS if with_vectors else NOTE_FIELDS
     return list(db.personal_memories.find(
-        {"household_id": household}, ["id", "content", "created_at", "updated_at", "version"],
-        sort=[("updated_at", DESCENDING), ("_id", DESCENDING)],
+        {"household_id": household}, fields, sort=[("updated_at", DESCENDING), ("_id", DESCENDING)],
     ))
 
 
@@ -187,15 +193,16 @@ class TurnMemory:
     authorize: Callable[[Transaction], HouseholdIdentity]
     revision: int
     sharing_revision: int
+    retriever: NoteRetriever | None = None
 
     @classmethod
-    def open(cls, store, authorize):
+    def open(cls, store, authorize, retriever: NoteRetriever | None = None):
         with store.transaction() as db:
             identity = authorize(db)
             allowed, sharing_revision = participant_access(store, db, identity)
             if not allowed:
                 return None
-            return cls(store, authorize, setting(db, identity.household_id)[1], sharing_revision)
+            return cls(store, authorize, setting(db, identity.household_id)[1], sharing_revision, retriever)
 
     def check(self, db):
         identity = self.authorize(db)
@@ -209,13 +216,19 @@ class TurnMemory:
         with self.store.transaction() as db:
             self.check(db)
 
-    def model_notes(self, limit: int = 20) -> tuple[str, ...]:
-        """The person's own notes for the conversation model, only while memory is on."""
+    def model_notes(self, query: str = "", limit: int = 5) -> tuple[str, ...]:
+        """A few of the person's own notes for the conversation model, only while memory is on:
+        the ones relevant to this turn first, then the most recent."""
         with self.store.transaction() as db:
             household, enabled = self.check(db)
             if not enabled:
                 return ()
-            return tuple(row["content"] for row in notes_for(db, household)[:limit])
+            rows = notes_for(db, household, with_vectors=self.retriever is not None)
+        if self.retriever is not None:
+            chosen = self.retriever.relevant(self.store, household, query, rows, limit)
+        else:
+            chosen = relevant(query, rows, settings=EmbeddingSettings(), limit=limit)
+        return tuple(row["content"] for row in chosen)
 
     def forget_note(self, db, household, target, history):
         rows = notes_for(db, household)
@@ -255,6 +268,7 @@ class TurnMemory:
                 },
                 "$inc": {"version": 1},
                 "$setOnInsert": {"id": uuid4().hex, "created_at": timestamp},
+                "$unset": UNSET_VECTOR,
             },
             upsert=True,
         )
@@ -287,6 +301,7 @@ class TurnMemory:
         pause = key in {"turn memory off", "pause memory", "stop remembering"}
         if not (candidate or forget or question or pause or clarifying):
             return baseline
+        recall_rows = None
         with self.store.transaction(write=bool(candidate or forget or pause)) as db:
             household, enabled = self.check(db)
             if pause:
@@ -303,21 +318,27 @@ class TurnMemory:
             # Confirmed profile facts and the ordinary greeting retain precedence.
             if not baseline.startswith("I’m not sure"):
                 return baseline
-            rows = notes_for(db, household)
+            rows = notes_for(db, household, with_vectors=self.retriever is not None)
             if key in {
                 "what do you remember",
                 "what do you remember about me",
                 "what did i tell you",
                 "what did we talk about",
             }:
-                matches = rows[:1]
-            else:
-                matches = find_notes(phrase, rows)
-            if len(matches) == 1:
-                return f"You told me: “{matches[0]['content']}”."
-            if matches:
-                return AMBIGUOUS
-            return NO_MATCH if "remember" in key else baseline
+                return self.answer(rows[:1], key, baseline)
+            if self.retriever is None:
+                return self.answer(find_notes(phrase, rows), key, baseline)
+            recall_rows = rows
+        # A note deleted meanwhile bumps the memory revision, and the turn is then discarded (410).
+        return self.answer(self.retriever.choose(self.store, household, phrase, recall_rows), key, baseline)
+
+    @staticmethod
+    def answer(matches: list[Document], key: str, baseline: str) -> str:
+        if len(matches) == 1:
+            return f"You told me: “{matches[0]['content']}”."
+        if matches:
+            return AMBIGUOUS
+        return NO_MATCH if "remember" in key else baseline
 
 
 class MemorySwitch(BaseModel):
@@ -373,7 +394,8 @@ def memory_router(store: HouseholdStore):
             ):
                 raise HTTPException(409, "Another note already covers that topic.")
             updated = db.personal_memories.update_one(
-                current, {"$set": {"content": note, "topic": topic, "updated_at": now()}, "$inc": {"version": 1}},
+                current, {"$set": {"content": note, "topic": topic, "updated_at": now()}, "$inc": {"version": 1},
+                          "$unset": UNSET_VECTOR},
             )
             if not updated.matched_count:
                 raise changed

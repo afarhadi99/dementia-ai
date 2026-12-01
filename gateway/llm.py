@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-import anthropic
+import httpx
 
 from .conversation import Message
 from .settings import LLMSettings
@@ -29,11 +29,8 @@ MAX_REPLY_CHARACTERS = 400
 # Bounds on what one prompt carries from household data.
 MAX_DATA_ITEMS = 25
 MAX_DATA_ITEM_CHARACTERS = 300
-# Outer guard on top of the SDK's own request timeout (which may be retried once).
-TIMEOUT_MARGIN_SECONDS = 2.0
-
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
-_FALLBACK_MODELS = frozenset({"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"})
+# Outer guard on top of the HTTP timeout (a rate-limited request may be retried once).
+TIMEOUT_MARGIN_SECONDS = 3.0
 
 Channel = Literal["browser", "phone"]
 
@@ -208,69 +205,81 @@ def clean_reply(text: str) -> str | None:
     return text
 
 
-# --- Anthropic --------------------------------------------------------------------------------
+# --- Modal Model APIs ------------------------------------------------------------------------
+# Modal hosts the model (by default DeepSeek V4.1 Flash) behind an OpenAI-compatible
+# /v1/chat/completions endpoint, authenticated with a workspace proxy token.
+
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+MAX_RESPONSE_BYTES = 1024 * 1024
+MAX_RETRY_AFTER_SECONDS = 2.0
 
 
-def _uses_server_fallback(model: str) -> bool:
-    return model in _FALLBACK_MODELS or model.startswith("claude-fable-5-")
+class ModalCompanionModel:
+    """A Modal Model API: `{MODAL_LLM_URL}/v1/chat/completions` with `Authorization: Bearer id.secret`."""
 
-
-class AnthropicCompanionModel:
-    """Claude via the official SDK. Credentials come from the SDK's own resolution (ANTHROPIC_API_KEY, ...)."""
-
-    def __init__(self, settings: LLMSettings, client: Any | None = None):
+    def __init__(self, settings: LLMSettings, client: httpx.AsyncClient | None = None):
         self._settings = settings
+        self._url = f"{settings.base_url.rstrip('/')}/v1/chat/completions"
         self._owns_client = client is None
-        if client is None:
-            options: dict[str, Any] = {"timeout": settings.timeout_seconds, "max_retries": 1}
-            if settings.base_url:
-                options["base_url"] = settings.base_url
-            client = anthropic.AsyncAnthropic(**options)
-        self._client = client
+        self._client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(settings.timeout_seconds, connect=5.0),
+            trust_env=False,
+            follow_redirects=False,
+        )
+
+    def _headers(self) -> dict[str, str]:
+        token = f"{self._settings.proxy_token_id}.{self._settings.proxy_token_secret}"
+        return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+    async def _post(self, body: dict[str, Any]) -> httpx.Response:
+        response = await self._client.post(self._url, headers=self._headers(), json=body)
+        if response.status_code == 429:
+            # Modal's per-workspace concurrency and token limits: one short, bounded retry.
+            try:
+                wait = float(response.headers.get("retry-after", "1"))
+            except ValueError:
+                wait = 1.0
+            if wait <= MAX_RETRY_AFTER_SECONDS:
+                await asyncio.sleep(max(wait, 0.2))
+                response = await self._client.post(self._url, headers=self._headers(), json=body)
+        return response
 
     async def reply(self, context: CompanionContext, history: list[Message], text: str) -> str | None:
         if not text.strip():
             return None
         settings = self._settings
-        request: dict[str, Any] = {
+        body: dict[str, Any] = {
             "model": settings.model,
             "max_tokens": settings.max_tokens,
-            "system": system_prompt(context),
-            "messages": build_messages(history, text),
-            # Thinking stays at the model's default (always on for Claude Opus 5.5); effort keeps it short.
-            "output_config": {"effort": settings.effort},
+            "messages": [{"role": "system", "content": system_prompt(context)}, *build_messages(history, text)],
+            "stream": False,
         }
         try:
             async with asyncio.timeout(settings.timeout_seconds + TIMEOUT_MARGIN_SECONDS):
-                if _uses_server_fallback(settings.model):
-                    response = await self._client.beta.messages.create(
-                        **request, betas=[FALLBACK_BETA], fallbacks="default",
-                    )
-                else:
-                    response = await self._client.messages.create(**request)
-        except (
-            anthropic.APITimeoutError,
-            anthropic.APIConnectionError,
-            anthropic.RateLimitError,
-            anthropic.APIStatusError,
-            TimeoutError,
-        ) as error:
+                response = await self._post(body)
+        except (httpx.HTTPError, TimeoutError) as error:
             logger.warning("Companion model unavailable (%s)", type(error).__name__)
             return None
         except Exception as error:  # noqa: BLE001 - Any failure falls back to the rule-based reply.
             logger.warning("Companion model failed (%s)", type(error).__name__)
             return None
 
+        if not response.is_success:
+            logger.warning("Companion model unavailable (HTTP %s)", response.status_code)
+            return None
         try:
-            stop_reason = getattr(response, "stop_reason", None)
-            if stop_reason in ("refusal", "max_tokens"):
-                logger.info("Companion model reply not used (stop_reason=%s)", stop_reason)
+            if len(response.content) > MAX_RESPONSE_BYTES:
+                raise ValueError("response too large")
+            choice = response.json()["choices"][0]
+            finish = choice.get("finish_reason")
+            if finish not in (None, "stop", "eos"):
+                logger.info("Companion model reply not used (finish_reason=%s)", finish)
                 return None
-            parts = [
-                block.text for block in getattr(response, "content", None) or ()
-                if getattr(block, "type", None) == "text" and isinstance(getattr(block, "text", None), str)
-            ]
-            reply = clean_reply(" ".join(parts))
+            content = choice["message"].get("content")
+            if not isinstance(content, str):
+                raise ValueError("missing content")
+            # Reasoning models may return their thinking inline; only the answer is spoken.
+            reply = clean_reply(_THINK_BLOCK.sub("", content))
         except Exception as error:  # noqa: BLE001 - An unexpected response shape is a failure, not a crash.
             logger.warning("Companion model response unreadable (%s)", type(error).__name__)
             return None
@@ -279,16 +288,12 @@ class AnthropicCompanionModel:
         return reply
 
     async def aclose(self) -> None:
-        if not self._owns_client:
-            return
-        try:
-            await self._client.close()
-        except Exception as error:  # noqa: BLE001 - Shutdown must not fail on a closed connection.
-            logger.warning("Companion model client close failed (%s)", type(error).__name__)
+        if self._owns_client:
+            await self._client.aclose()
 
 
 def create_companion_model(settings: LLMSettings) -> CompanionModel | None:
     """The configured model, or None when open conversation stays rule-based."""
-    if settings.provider == "anthropic":
-        return AnthropicCompanionModel(settings)
+    if settings.provider == "modal":
+        return ModalCompanionModel(settings)
     return None

@@ -388,11 +388,11 @@ def resolved_profile(db: Transaction, store: HouseholdStore, identity: Household
     )
 
 
-def open_turn(store: HouseholdStore, authorize) -> tuple[HouseholdIdentity, str, VoiceProfile, TurnMemory | None]:
+def open_turn(store: HouseholdStore, authorize, retriever=None) -> tuple[HouseholdIdentity, str, VoiceProfile, TurnMemory | None]:
     with store.transaction() as db:
         identity = authorize(db)
         version, profile = resolved_profile(db, store, identity)
-    return identity, version, profile, TurnMemory.open(store, authorize)
+    return identity, version, profile, TurnMemory.open(store, authorize, retriever)
 
 
 def finalize_turn(store: HouseholdStore, config: PhoneConfig, authorize, sid: str, session_id: str,
@@ -427,7 +427,8 @@ async def talk(request: Request, store: HouseholdStore, config: PhoneConfig,
     owner = f"phone:{incoming.sid}"
     try:
         async with asyncio.timeout(10):
-            identity, version, profile, memory = await run_in_threadpool(open_turn, store, authorize)
+            identity, version, profile, memory = await run_in_threadpool(
+                open_turn, store, authorize, getattr(request.app.state, "note_retriever", None))
             if session_id is None:
                 session_id = conversations.start_session(owner=identity.token_hash, profile_version=version)
             recall = partial(memory.reply, session_id=session_id) if memory else None

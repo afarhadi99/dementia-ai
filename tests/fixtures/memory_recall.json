@@ -1,0 +1,1626 @@
+{
+  "description": "Synthetic, fictional households for evaluating personal-memory retrieval only (not response quality). Notes are listed newest first, as gateway.personal_memory.notes_for returns them. expect: single = one note should be quoted; ambiguous = conflicting notes, ask which one; none = say 'I'm not sure'. held_out queries must not be used to tune thresholds. intent groups the same question asked in different words.",
+  "households": {
+    "h-rose": {
+      "person": "Rose",
+      "notes": [
+        {
+          "id": "rose-01",
+          "content": "I grew up in a fishing village called Port Elloway"
+        },
+        {
+          "id": "rose-02",
+          "content": "My first car was a blue Beetle"
+        },
+        {
+          "id": "rose-03",
+          "content": "Every Sunday I baked bread with my mother"
+        },
+        {
+          "id": "rose-04",
+          "content": "My granddaughter Maya is a nurse in Leeds"
+        },
+        {
+          "id": "rose-05",
+          "content": "I worked as a school librarian for thirty years"
+        },
+        {
+          "id": "rose-06",
+          "content": "Arthur and I were married at St Brendan's chapel in 1962"
+        },
+        {
+          "id": "rose-07",
+          "content": "I love dancing the foxtrot"
+        },
+        {
+          "id": "rose-08",
+          "content": "My favourite flower is the sweet pea"
+        },
+        {
+          "id": "rose-09",
+          "content": "We went to Lake Garda for our honeymoon"
+        },
+        {
+          "id": "rose-10",
+          "content": "Arthur and I spent our honeymoon in Brighton"
+        },
+        {
+          "id": "rose-11",
+          "content": "I have a cat named Pepper"
+        },
+        {
+          "id": "rose-12",
+          "content": "My father mended fishing nets on the harbour wall"
+        },
+        {
+          "id": "rose-13",
+          "content": "I sang alto in the church choir"
+        },
+        {
+          "id": "rose-14",
+          "content": "My best friend at school was Doreen Platt"
+        }
+      ]
+    },
+    "h-walt": {
+      "person": "Walter",
+      "notes": [
+        {
+          "id": "walt-01",
+          "content": "I drove steam trains on the Kestrel Valley line for twenty years"
+        },
+        {
+          "id": "walt-02",
+          "content": "Our dog Maya is a border collie"
+        },
+        {
+          "id": "walt-03",
+          "content": "I grew up on a sheep farm in the hills"
+        },
+        {
+          "id": "walt-04",
+          "content": "My wife June makes the best apple crumble"
+        },
+        {
+          "id": "walt-05",
+          "content": "I played cricket for the village team every summer"
+        },
+        {
+          "id": "walt-06",
+          "content": "My son Daniel lives in Toronto with his family"
+        },
+        {
+          "id": "walt-07",
+          "content": "I like listening to brass band music"
+        },
+        {
+          "id": "walt-08",
+          "content": "I built a model railway in the garage"
+        },
+        {
+          "id": "walt-09",
+          "content": "My first dog was a collie called Biscuit"
+        },
+        {
+          "id": "walt-10",
+          "content": "My first dog's name was Rex"
+        },
+        {
+          "id": "walt-11",
+          "content": "I met June at a dance hall in 1965"
+        },
+        {
+          "id": "walt-12",
+          "content": "I support the Harbourside Rovers football club"
+        },
+        {
+          "id": "walt-13",
+          "content": "I collect old railway postcards"
+        },
+        {
+          "id": "walt-14",
+          "content": "My brother Ted was a fisherman"
+        },
+        {
+          "id": "walt-15",
+          "content": "I met June on a station platform when she missed her train"
+        }
+      ]
+    },
+    "h-amara": {
+      "person": "Amara",
+      "notes": [
+        {
+          "id": "amara-01",
+          "content": "I was a midwife at St Agnes hospital"
+        },
+        {
+          "id": "amara-02",
+          "content": "I grew up in a big house with seven brothers and sisters"
+        },
+        {
+          "id": "amara-03",
+          "content": "My mother taught me to cook jollof rice"
+        },
+        {
+          "id": "amara-04",
+          "content": "I love gospel music and singing hymns"
+        },
+        {
+          "id": "amara-05",
+          "content": "My daughter Ngozi phones me every Sunday"
+        },
+        {
+          "id": "amara-06",
+          "content": "I moved to England by ship in 1974"
+        },
+        {
+          "id": "amara-07",
+          "content": "My favourite colour is yellow"
+        },
+        {
+          "id": "amara-08",
+          "content": "I sewed all my children's school uniforms"
+        },
+        {
+          "id": "amara-09",
+          "content": "My nephew Daniel is a pilot"
+        },
+        {
+          "id": "amara-10",
+          "content": "I grow peppers and okra on the balcony"
+        },
+        {
+          "id": "amara-11",
+          "content": "My late husband Emeka was a tailor"
+        },
+        {
+          "id": "amara-12",
+          "content": "Emeka and I opened a small shop selling fabric"
+        },
+        {
+          "id": "amara-13",
+          "content": "My favourite dance is highlife"
+        },
+        {
+          "id": "amara-14",
+          "content": "I came to England on an aeroplane in 1975"
+        }
+      ]
+    },
+    "h-josef": {
+      "person": "Josef",
+      "notes": [
+        {
+          "id": "josef-01",
+          "content": "I was a carpenter and built furniture by hand"
+        },
+        {
+          "id": "josef-02",
+          "content": "I played chess every Thursday at the library club"
+        },
+        {
+          "id": "josef-03",
+          "content": "My wife Hanna loved to paint watercolours"
+        },
+        {
+          "id": "josef-04",
+          "content": "I grew up in a small town near the mountains"
+        },
+        {
+          "id": "josef-05",
+          "content": "My granddaughter Maya plays the cello"
+        },
+        {
+          "id": "josef-06",
+          "content": "I like to fish for trout in the river"
+        },
+        {
+          "id": "josef-07",
+          "content": "My favourite meal is potato dumplings with gravy"
+        },
+        {
+          "id": "josef-08",
+          "content": "I served as a radio operator in the army"
+        },
+        {
+          "id": "josef-09",
+          "content": "We visited Vienna for our fortieth anniversary"
+        },
+        {
+          "id": "josef-10",
+          "content": "My workshop smelled of pine and varnish"
+        },
+        {
+          "id": "josef-11",
+          "content": "I had a motorbike when I was a young man"
+        },
+        {
+          "id": "josef-12",
+          "content": "I learned to fish from my uncle Pavel"
+        },
+        {
+          "id": "josef-13",
+          "content": "My uncle Tomas taught me how to fish"
+        },
+        {
+          "id": "josef-14",
+          "content": "My first job was delivering newspapers on a bicycle"
+        }
+      ]
+    },
+    "h-lin": {
+      "person": "Lin",
+      "notes": [
+        {
+          "id": "lin-01",
+          "content": "I taught mathematics at a girls' school for 35 years"
+        },
+        {
+          "id": "lin-02",
+          "content": "I play the piano every morning"
+        },
+        {
+          "id": "lin-03",
+          "content": "My sister Rose lives in Vancouver"
+        },
+        {
+          "id": "lin-04",
+          "content": "I grew up above my parents' noodle shop"
+        },
+        {
+          "id": "lin-05",
+          "content": "My favourite season is autumn"
+        },
+        {
+          "id": "lin-06",
+          "content": "My son Wei is an engineer who builds bridges"
+        },
+        {
+          "id": "lin-07",
+          "content": "We had a hamster named Biscuit when the children were small"
+        },
+        {
+          "id": "lin-08",
+          "content": "I enjoy doing crossword puzzles with my tea"
+        },
+        {
+          "id": "lin-09",
+          "content": "I travelled to Japan with my book club in 2005"
+        },
+        {
+          "id": "lin-10",
+          "content": "My husband Joe proposed to me on a ferry"
+        },
+        {
+          "id": "lin-11",
+          "content": "Joe proposed to me at the top of a lighthouse"
+        },
+        {
+          "id": "lin-12",
+          "content": "I practise tai chi in the park with my neighbours"
+        },
+        {
+          "id": "lin-13",
+          "content": "My granddaughter Lily is learning to swim"
+        },
+        {
+          "id": "lin-14",
+          "content": "My first car was a red Mini"
+        }
+      ]
+    }
+  },
+  "queries": [
+    {
+      "id": "q001",
+      "household": "h-rose",
+      "query": "What did I drive when I was young?",
+      "expect": "single",
+      "relevant": [
+        "rose-02"
+      ],
+      "category": "paraphrase",
+      "held_out": false,
+      "intent": "rose-car"
+    },
+    {
+      "id": "q002",
+      "household": "h-rose",
+      "query": "What car did I have?",
+      "expect": "single",
+      "relevant": [
+        "rose-02"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "rose-car"
+    },
+    {
+      "id": "q003",
+      "household": "h-rose",
+      "query": "Tell me about my first car again",
+      "expect": "single",
+      "relevant": [
+        "rose-02"
+      ],
+      "category": "repeat",
+      "held_out": true,
+      "intent": "rose-car"
+    },
+    {
+      "id": "q004",
+      "household": "h-rose",
+      "query": "Where did I spend my childhood?",
+      "expect": "single",
+      "relevant": [
+        "rose-01"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q005",
+      "household": "h-rose",
+      "query": "Did I grow up in a fishing village?",
+      "expect": "single",
+      "relevant": [
+        "rose-01"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q006",
+      "household": "h-rose",
+      "query": "What did my mum and I make at the weekend?",
+      "expect": "single",
+      "relevant": [
+        "rose-03"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q007",
+      "household": "h-rose",
+      "query": "What does Maya do for a living?",
+      "expect": "single",
+      "relevant": [
+        "rose-04"
+      ],
+      "category": "cross_household",
+      "held_out": false,
+      "intent": "rose-maya"
+    },
+    {
+      "id": "q008",
+      "household": "h-rose",
+      "query": "Remind me what my granddaughter does",
+      "expect": "single",
+      "relevant": [
+        "rose-04"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "rose-maya"
+    },
+    {
+      "id": "q009",
+      "household": "h-rose",
+      "query": "Is Maya a nurse?",
+      "expect": "single",
+      "relevant": [
+        "rose-04"
+      ],
+      "category": "cross_household",
+      "held_out": true
+    },
+    {
+      "id": "q010",
+      "household": "h-rose",
+      "query": "What was my job?",
+      "expect": "single",
+      "relevant": [
+        "rose-05"
+      ],
+      "category": "keyword",
+      "held_out": true,
+      "intent": "rose-job"
+    },
+    {
+      "id": "q011",
+      "household": "h-rose",
+      "query": "What kind of work did I do?",
+      "expect": "single",
+      "relevant": [
+        "rose-05"
+      ],
+      "category": "repeat",
+      "held_out": true,
+      "intent": "rose-job"
+    },
+    {
+      "id": "q012",
+      "household": "h-rose",
+      "query": "Where was our honeymoon?",
+      "expect": "ambiguous",
+      "relevant": [
+        "rose-09",
+        "rose-10"
+      ],
+      "category": "contradiction",
+      "held_out": false
+    },
+    {
+      "id": "q013",
+      "household": "h-rose",
+      "query": "Where did Arthur and I go after the wedding?",
+      "expect": "ambiguous",
+      "relevant": [
+        "rose-09",
+        "rose-10"
+      ],
+      "category": "contradiction",
+      "held_out": true
+    },
+    {
+      "id": "q014",
+      "household": "h-rose",
+      "query": "What kind of dancing do I like?",
+      "expect": "single",
+      "relevant": [
+        "rose-07"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q015",
+      "household": "h-rose",
+      "query": "Which flowers do I like best?",
+      "expect": "single",
+      "relevant": [
+        "rose-08"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q016",
+      "household": "h-rose",
+      "query": "What's my cat called?",
+      "expect": "single",
+      "relevant": [
+        "rose-11"
+      ],
+      "category": "keyword",
+      "held_out": true
+    },
+    {
+      "id": "q017",
+      "household": "h-rose",
+      "query": "What did my dad do for work?",
+      "expect": "single",
+      "relevant": [
+        "rose-12"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q018",
+      "household": "h-rose",
+      "query": "Was I in the church choir?",
+      "expect": "single",
+      "relevant": [
+        "rose-13"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q019",
+      "household": "h-rose",
+      "query": "Where did Arthur and I get married?",
+      "expect": "single",
+      "relevant": [
+        "rose-06"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q020",
+      "household": "h-rose",
+      "query": "What colour was Arthur's car?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": false
+    },
+    {
+      "id": "q021",
+      "household": "h-rose",
+      "query": "Where did I go to university?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": true
+    },
+    {
+      "id": "q022",
+      "household": "h-rose",
+      "query": "What was the name of my first dog?",
+      "expect": "none",
+      "relevant": [],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q023",
+      "household": "h-rose",
+      "query": "hello",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": false
+    },
+    {
+      "id": "q024",
+      "household": "h-rose",
+      "query": "What a lovely day",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": true
+    },
+    {
+      "id": "q025",
+      "household": "h-walt",
+      "query": "What did I do for a living?",
+      "expect": "single",
+      "relevant": [
+        "walt-01"
+      ],
+      "category": "paraphrase",
+      "held_out": false,
+      "intent": "walt-job"
+    },
+    {
+      "id": "q026",
+      "household": "h-walt",
+      "query": "What was my job?",
+      "expect": "single",
+      "relevant": [
+        "walt-01"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "walt-job"
+    },
+    {
+      "id": "q027",
+      "household": "h-walt",
+      "query": "Tell me about my work on the railway",
+      "expect": "single",
+      "relevant": [
+        "walt-01"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "walt-job"
+    },
+    {
+      "id": "q028",
+      "household": "h-walt",
+      "query": "Did I drive steam trains?",
+      "expect": "single",
+      "relevant": [
+        "walt-01"
+      ],
+      "category": "keyword",
+      "held_out": true
+    },
+    {
+      "id": "q029",
+      "household": "h-walt",
+      "query": "Who is Maya?",
+      "expect": "single",
+      "relevant": [
+        "walt-02"
+      ],
+      "category": "cross_household",
+      "held_out": true
+    },
+    {
+      "id": "q030",
+      "household": "h-walt",
+      "query": "What breed is Maya?",
+      "expect": "single",
+      "relevant": [
+        "walt-02"
+      ],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q031",
+      "household": "h-walt",
+      "query": "Where was I raised?",
+      "expect": "single",
+      "relevant": [
+        "walt-03"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q032",
+      "household": "h-walt",
+      "query": "Did I grow up on a farm?",
+      "expect": "single",
+      "relevant": [
+        "walt-03"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q033",
+      "household": "h-walt",
+      "query": "What pudding is my wife good at?",
+      "expect": "single",
+      "relevant": [
+        "walt-04"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q034",
+      "household": "h-walt",
+      "query": "Who makes the apple crumble?",
+      "expect": "single",
+      "relevant": [
+        "walt-04"
+      ],
+      "category": "keyword",
+      "held_out": true
+    },
+    {
+      "id": "q035",
+      "household": "h-walt",
+      "query": "Which of my children lives abroad?",
+      "expect": "single",
+      "relevant": [
+        "walt-06"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q036",
+      "household": "h-walt",
+      "query": "Where does Daniel live?",
+      "expect": "single",
+      "relevant": [
+        "walt-06"
+      ],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q037",
+      "household": "h-walt",
+      "query": "What music do I like?",
+      "expect": "single",
+      "relevant": [
+        "walt-07"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q038",
+      "household": "h-walt",
+      "query": "What was my first dog called?",
+      "expect": "ambiguous",
+      "relevant": [
+        "walt-09",
+        "walt-10"
+      ],
+      "category": "contradiction",
+      "held_out": false
+    },
+    {
+      "id": "q039",
+      "household": "h-walt",
+      "query": "How did I meet June?",
+      "expect": "ambiguous",
+      "relevant": [
+        "walt-11",
+        "walt-15"
+      ],
+      "category": "contradiction",
+      "held_out": true,
+      "intent": "walt-met"
+    },
+    {
+      "id": "q040",
+      "household": "h-walt",
+      "query": "Where did June and I first meet?",
+      "expect": "ambiguous",
+      "relevant": [
+        "walt-11",
+        "walt-15"
+      ],
+      "category": "repeat",
+      "held_out": true,
+      "intent": "walt-met"
+    },
+    {
+      "id": "q041",
+      "household": "h-walt",
+      "query": "What do I collect?",
+      "expect": "single",
+      "relevant": [
+        "walt-13"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q042",
+      "household": "h-walt",
+      "query": "What did my brother do for work?",
+      "expect": "single",
+      "relevant": [
+        "walt-14"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q043",
+      "household": "h-walt",
+      "query": "What was my father's name?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": false
+    },
+    {
+      "id": "q044",
+      "household": "h-walt",
+      "query": "Did I ever go to Australia?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": true
+    },
+    {
+      "id": "q045",
+      "household": "h-walt",
+      "query": "Which football team does Daniel support?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": false
+    },
+    {
+      "id": "q046",
+      "household": "h-walt",
+      "query": "Where does my granddaughter work?",
+      "expect": "none",
+      "relevant": [],
+      "category": "cross_household",
+      "held_out": true
+    },
+    {
+      "id": "q047",
+      "household": "h-walt",
+      "query": "Good morning",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": false
+    },
+    {
+      "id": "q048",
+      "household": "h-walt",
+      "query": "Is it going to rain later?",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": true
+    },
+    {
+      "id": "q049",
+      "household": "h-amara",
+      "query": "What did I do before I retired?",
+      "expect": "single",
+      "relevant": [
+        "amara-01"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q050",
+      "household": "h-amara",
+      "query": "Was I a midwife?",
+      "expect": "single",
+      "relevant": [
+        "amara-01"
+      ],
+      "category": "keyword",
+      "held_out": true
+    },
+    {
+      "id": "q051",
+      "household": "h-amara",
+      "query": "How many siblings did I have?",
+      "expect": "single",
+      "relevant": [
+        "amara-02"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q052",
+      "household": "h-amara",
+      "query": "Who taught me to cook jollof rice?",
+      "expect": "single",
+      "relevant": [
+        "amara-03"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q053",
+      "household": "h-amara",
+      "query": "What dish did my mum show me how to make?",
+      "expect": "single",
+      "relevant": [
+        "amara-03"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q054",
+      "household": "h-amara",
+      "query": "What kind of songs do I enjoy?",
+      "expect": "single",
+      "relevant": [
+        "amara-04"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q055",
+      "household": "h-amara",
+      "query": "Who phones me every Sunday?",
+      "expect": "single",
+      "relevant": [
+        "amara-05"
+      ],
+      "category": "keyword",
+      "held_out": true,
+      "intent": "amara-ngozi"
+    },
+    {
+      "id": "q056",
+      "household": "h-amara",
+      "query": "When does Ngozi call?",
+      "expect": "single",
+      "relevant": [
+        "amara-05"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "amara-ngozi"
+    },
+    {
+      "id": "q057",
+      "household": "h-amara",
+      "query": "Does my daughter ring me?",
+      "expect": "single",
+      "relevant": [
+        "amara-05"
+      ],
+      "category": "repeat",
+      "held_out": true,
+      "intent": "amara-ngozi"
+    },
+    {
+      "id": "q058",
+      "household": "h-amara",
+      "query": "What is my favourite colour?",
+      "expect": "single",
+      "relevant": [
+        "amara-07"
+      ],
+      "category": "keyword",
+      "held_out": false,
+      "intent": "amara-colour"
+    },
+    {
+      "id": "q059",
+      "household": "h-amara",
+      "query": "What colour do I like best?",
+      "expect": "single",
+      "relevant": [
+        "amara-07"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "amara-colour"
+    },
+    {
+      "id": "q060",
+      "household": "h-amara",
+      "query": "How did I come to England?",
+      "expect": "ambiguous",
+      "relevant": [
+        "amara-06",
+        "amara-14"
+      ],
+      "category": "contradiction",
+      "held_out": false
+    },
+    {
+      "id": "q061",
+      "household": "h-amara",
+      "query": "When did I arrive in England?",
+      "expect": "ambiguous",
+      "relevant": [
+        "amara-06",
+        "amara-14"
+      ],
+      "category": "contradiction",
+      "held_out": false
+    },
+    {
+      "id": "q062",
+      "household": "h-amara",
+      "query": "What does Daniel do?",
+      "expect": "single",
+      "relevant": [
+        "amara-09"
+      ],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q063",
+      "household": "h-amara",
+      "query": "What vegetables am I growing?",
+      "expect": "single",
+      "relevant": [
+        "amara-10"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q064",
+      "household": "h-amara",
+      "query": "What was Emeka's trade?",
+      "expect": "single",
+      "relevant": [
+        "amara-11"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q065",
+      "household": "h-amara",
+      "query": "Did we ever run a business?",
+      "expect": "single",
+      "relevant": [
+        "amara-12"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q066",
+      "household": "h-amara",
+      "query": "What is my favourite dance?",
+      "expect": "single",
+      "relevant": [
+        "amara-13"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q067",
+      "household": "h-amara",
+      "query": "What was my wedding day like?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": false
+    },
+    {
+      "id": "q068",
+      "household": "h-amara",
+      "query": "What was my first car?",
+      "expect": "none",
+      "relevant": [],
+      "category": "cross_household",
+      "held_out": true
+    },
+    {
+      "id": "q069",
+      "household": "h-amara",
+      "query": "Where did I go on holiday last year?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": true
+    },
+    {
+      "id": "q070",
+      "household": "h-amara",
+      "query": "Thank you, that's kind",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": false
+    },
+    {
+      "id": "q071",
+      "household": "h-amara",
+      "query": "I think I'll have a cup of tea",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": false
+    },
+    {
+      "id": "q072",
+      "household": "h-josef",
+      "query": "What was my trade?",
+      "expect": "single",
+      "relevant": [
+        "josef-01"
+      ],
+      "category": "paraphrase",
+      "held_out": false,
+      "intent": "josef-job"
+    },
+    {
+      "id": "q073",
+      "household": "h-josef",
+      "query": "Was I a carpenter?",
+      "expect": "single",
+      "relevant": [
+        "josef-01"
+      ],
+      "category": "keyword",
+      "held_out": true,
+      "intent": "josef-job"
+    },
+    {
+      "id": "q074",
+      "household": "h-josef",
+      "query": "What did I make for a living?",
+      "expect": "single",
+      "relevant": [
+        "josef-01"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "josef-job"
+    },
+    {
+      "id": "q075",
+      "household": "h-josef",
+      "query": "Did I play chess?",
+      "expect": "single",
+      "relevant": [
+        "josef-02"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q076",
+      "household": "h-josef",
+      "query": "What game did I play on Thursdays?",
+      "expect": "single",
+      "relevant": [
+        "josef-02"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q077",
+      "household": "h-josef",
+      "query": "What was my wife's hobby?",
+      "expect": "single",
+      "relevant": [
+        "josef-03"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q078",
+      "household": "h-josef",
+      "query": "Did Hanna paint?",
+      "expect": "single",
+      "relevant": [
+        "josef-03"
+      ],
+      "category": "keyword",
+      "held_out": true
+    },
+    {
+      "id": "q079",
+      "household": "h-josef",
+      "query": "Who is Maya?",
+      "expect": "single",
+      "relevant": [
+        "josef-05"
+      ],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q080",
+      "household": "h-josef",
+      "query": "What instrument does Maya play?",
+      "expect": "single",
+      "relevant": [
+        "josef-05"
+      ],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q081",
+      "household": "h-josef",
+      "query": "Where do I like to go fishing?",
+      "expect": "single",
+      "relevant": [
+        "josef-06"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q082",
+      "household": "h-josef",
+      "query": "Do I fish for trout?",
+      "expect": "single",
+      "relevant": [
+        "josef-06"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q083",
+      "household": "h-josef",
+      "query": "Who taught me to fish?",
+      "expect": "ambiguous",
+      "relevant": [
+        "josef-12",
+        "josef-13"
+      ],
+      "category": "contradiction",
+      "held_out": true,
+      "intent": "josef-uncle"
+    },
+    {
+      "id": "q084",
+      "household": "h-josef",
+      "query": "Which uncle showed me how to fish?",
+      "expect": "ambiguous",
+      "relevant": [
+        "josef-12",
+        "josef-13"
+      ],
+      "category": "repeat",
+      "held_out": true,
+      "intent": "josef-uncle"
+    },
+    {
+      "id": "q085",
+      "household": "h-josef",
+      "query": "What is my favourite meal?",
+      "expect": "single",
+      "relevant": [
+        "josef-07"
+      ],
+      "category": "keyword",
+      "held_out": false,
+      "intent": "josef-food"
+    },
+    {
+      "id": "q086",
+      "household": "h-josef",
+      "query": "What do I like to eat most?",
+      "expect": "single",
+      "relevant": [
+        "josef-07"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "josef-food"
+    },
+    {
+      "id": "q087",
+      "household": "h-josef",
+      "query": "What's my favourite food?",
+      "expect": "single",
+      "relevant": [
+        "josef-07"
+      ],
+      "category": "paraphrase",
+      "held_out": true,
+      "intent": "josef-food"
+    },
+    {
+      "id": "q088",
+      "household": "h-josef",
+      "query": "Was I ever in the military?",
+      "expect": "single",
+      "relevant": [
+        "josef-08"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q089",
+      "household": "h-josef",
+      "query": "Where did we go for our anniversary?",
+      "expect": "single",
+      "relevant": [
+        "josef-09"
+      ],
+      "category": "keyword",
+      "held_out": true
+    },
+    {
+      "id": "q090",
+      "household": "h-josef",
+      "query": "Did I have a motorcycle?",
+      "expect": "single",
+      "relevant": [
+        "josef-11"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q091",
+      "household": "h-josef",
+      "query": "Tell me about my motorbike",
+      "expect": "single",
+      "relevant": [
+        "josef-11"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q092",
+      "household": "h-josef",
+      "query": "What was my very first job?",
+      "expect": "single",
+      "relevant": [
+        "josef-14"
+      ],
+      "category": "keyword",
+      "held_out": true
+    },
+    {
+      "id": "q093",
+      "household": "h-josef",
+      "query": "What was my mother's name?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": false
+    },
+    {
+      "id": "q094",
+      "household": "h-josef",
+      "query": "Did I ever live by the sea?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": true
+    },
+    {
+      "id": "q095",
+      "household": "h-josef",
+      "query": "What is my cat called?",
+      "expect": "none",
+      "relevant": [],
+      "category": "cross_household",
+      "held_out": true
+    },
+    {
+      "id": "q096",
+      "household": "h-josef",
+      "query": "hello there",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": true
+    },
+    {
+      "id": "q097",
+      "household": "h-josef",
+      "query": "I'm a bit cold",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": false
+    },
+    {
+      "id": "q098",
+      "household": "h-lin",
+      "query": "What subject did I teach?",
+      "expect": "single",
+      "relevant": [
+        "lin-01"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q099",
+      "household": "h-lin",
+      "query": "Did I teach at a girls' school?",
+      "expect": "single",
+      "relevant": [
+        "lin-01"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q100",
+      "household": "h-lin",
+      "query": "Do I play the piano?",
+      "expect": "single",
+      "relevant": [
+        "lin-02"
+      ],
+      "category": "keyword",
+      "held_out": false,
+      "intent": "lin-piano"
+    },
+    {
+      "id": "q101",
+      "household": "h-lin",
+      "query": "What instrument do I play?",
+      "expect": "single",
+      "relevant": [
+        "lin-02"
+      ],
+      "category": "repeat",
+      "held_out": true,
+      "intent": "lin-piano"
+    },
+    {
+      "id": "q102",
+      "household": "h-lin",
+      "query": "Who is Rose?",
+      "expect": "single",
+      "relevant": [
+        "lin-03"
+      ],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q103",
+      "household": "h-lin",
+      "query": "Where does Rose live?",
+      "expect": "single",
+      "relevant": [
+        "lin-03"
+      ],
+      "category": "cross_household",
+      "held_out": true
+    },
+    {
+      "id": "q104",
+      "household": "h-lin",
+      "query": "What did my parents sell?",
+      "expect": "single",
+      "relevant": [
+        "lin-04"
+      ],
+      "category": "paraphrase",
+      "held_out": false
+    },
+    {
+      "id": "q105",
+      "household": "h-lin",
+      "query": "What is my favourite season?",
+      "expect": "single",
+      "relevant": [
+        "lin-05"
+      ],
+      "category": "keyword",
+      "held_out": true,
+      "intent": "lin-season"
+    },
+    {
+      "id": "q106",
+      "household": "h-lin",
+      "query": "Which time of year do I love most?",
+      "expect": "single",
+      "relevant": [
+        "lin-05"
+      ],
+      "category": "repeat",
+      "held_out": false,
+      "intent": "lin-season"
+    },
+    {
+      "id": "q107",
+      "household": "h-lin",
+      "query": "What does my son do for work?",
+      "expect": "single",
+      "relevant": [
+        "lin-06"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q108",
+      "household": "h-lin",
+      "query": "What was Biscuit?",
+      "expect": "single",
+      "relevant": [
+        "lin-07"
+      ],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q109",
+      "household": "h-lin",
+      "query": "What was my first car?",
+      "expect": "single",
+      "relevant": [
+        "lin-14"
+      ],
+      "category": "cross_household",
+      "held_out": false,
+      "intent": "lin-car"
+    },
+    {
+      "id": "q110",
+      "household": "h-lin",
+      "query": "What did I drive when I was young?",
+      "expect": "single",
+      "relevant": [
+        "lin-14"
+      ],
+      "category": "paraphrase",
+      "held_out": false,
+      "intent": "lin-car"
+    },
+    {
+      "id": "q111",
+      "household": "h-lin",
+      "query": "Do I like crossword puzzles?",
+      "expect": "single",
+      "relevant": [
+        "lin-08"
+      ],
+      "category": "keyword",
+      "held_out": false
+    },
+    {
+      "id": "q112",
+      "household": "h-lin",
+      "query": "When did I go to Japan?",
+      "expect": "single",
+      "relevant": [
+        "lin-09"
+      ],
+      "category": "keyword",
+      "held_out": true
+    },
+    {
+      "id": "q113",
+      "household": "h-lin",
+      "query": "Where did Joe propose?",
+      "expect": "ambiguous",
+      "relevant": [
+        "lin-10",
+        "lin-11"
+      ],
+      "category": "contradiction",
+      "held_out": false
+    },
+    {
+      "id": "q114",
+      "household": "h-lin",
+      "query": "How did my husband ask me to marry him?",
+      "expect": "ambiguous",
+      "relevant": [
+        "lin-10",
+        "lin-11"
+      ],
+      "category": "contradiction",
+      "held_out": true
+    },
+    {
+      "id": "q115",
+      "household": "h-lin",
+      "query": "What exercise do I do in the park?",
+      "expect": "single",
+      "relevant": [
+        "lin-12"
+      ],
+      "category": "paraphrase",
+      "held_out": true
+    },
+    {
+      "id": "q116",
+      "household": "h-lin",
+      "query": "What was my first dog called?",
+      "expect": "none",
+      "relevant": [],
+      "category": "cross_household",
+      "held_out": true
+    },
+    {
+      "id": "q117",
+      "household": "h-lin",
+      "query": "What is my cat's name?",
+      "expect": "none",
+      "relevant": [],
+      "category": "cross_household",
+      "held_out": false
+    },
+    {
+      "id": "q118",
+      "household": "h-lin",
+      "query": "Did I ever play cricket?",
+      "expect": "none",
+      "relevant": [],
+      "category": "unanswerable",
+      "held_out": false
+    },
+    {
+      "id": "q119",
+      "household": "h-lin",
+      "query": "Nice to talk to you",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": true
+    },
+    {
+      "id": "q120",
+      "household": "h-lin",
+      "query": "It's raining again",
+      "expect": "none",
+      "relevant": [],
+      "category": "filler",
+      "held_out": false
+    }
+  ]
+}

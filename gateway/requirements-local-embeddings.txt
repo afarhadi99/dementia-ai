@@ -1,0 +1,6 @@
+# Optional: on-device embeddings for EMBEDDINGS_PROVIDER=local (gateway/embeddings.py).
+# Installing this package does not fetch a model, and the gateway never downloads one at runtime
+# (it loads with local_files_only=True and falls back to keyword recall when the model is absent).
+# Caching the model (LOCAL_EMBEDDING_MODEL, default BAAI/bge-small-en-v1.5) downloads model weights,
+# roughly 70-130 MB for bge-small, plus the onnxruntime wheel: get the operator's approval first.
+fastembed>=0.5,<1
