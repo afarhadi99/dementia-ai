@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections.abc import AsyncIterator
+import logging
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
@@ -30,7 +31,9 @@ from .conversation import (
     TurnProvider,
     TurnResult,
 )
+from .contacts import create_contacts_router
 from .households import HouseholdStore, check_mutation, create_household_router
+from .llm import create_companion_model
 from .medications import create_medication_router
 from .personal_memory import TurnMemory, memory_router
 from .phone_config import PhoneConfig
@@ -40,8 +43,11 @@ from .phone_voice import create_phone_voice_router
 from .profile_voice import ProfileVoiceProvider, VoicePerson, VoiceProfile
 from .providers import DemoProvider, ModalProvider, ModalSettings
 from .reminder_audio import create_reminder_audio_router
+from .settings import load_settings
+from .speech import create_speech_service
 
 NO_STORE = {"Cache-Control": "no-store"}
+logger = logging.getLogger(__name__)
 MAX_REQUEST_BYTES = MAX_AUDIO_BYTES + 16 * 1024
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{43}")
 
@@ -157,6 +163,7 @@ def shared_profile(store: HouseholdStore, request: Request) -> SharedProfile:
     return SharedProfile(identity.token_hash, version, VoiceProfile(
         preferred_name=record["preferred_name"], form_of_address=record.get("form_of_address") or "",
         people=tuple(VoicePerson(person["name"], person["relationship"]) for person in record["family"]),
+        contacts=tuple(VoicePerson(contact["name"], contact["relationship"]) for contact in record["contacts"]),
     ))
 
 
@@ -166,10 +173,20 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
     async def lifespan(application: FastAPI):
         phone = PhoneConfig.from_environment()
         application.state.phone_config = phone
+        settings = load_settings()
+        application.state.settings = settings
+        speech = create_speech_service(settings.speech)
+        model = create_companion_model(settings.llm)
+        application.state.speech = speech
         application.state.profile_voice = ProfileVoiceProvider(
             asr_path=os.getenv("DEMO_ASR_PATH", ""), voice_path=os.getenv("PIPER_VOICE_PATH", ""),
+            speech=speech, model=model,
         )
+        logger.info("Providers: %s", settings.describe())
         async with AsyncExitStack() as resources:
+            resources.push_async_callback(speech.aclose)
+            if model is not None:
+                resources.push_async_callback(model.aclose)
             selected = provider
             if selected is None:
                 settings = ModalSettings.from_environment()
@@ -199,6 +216,7 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
 
     application = FastAPI(title="Companion Gateway", lifespan=lifespan)
     application.include_router(create_household_router(store))
+    application.include_router(create_contacts_router(store))
     application.include_router(memory_router(store))
     application.include_router(create_medication_router(store))
     application.include_router(create_reminder_audio_router(store))
@@ -211,8 +229,9 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
         return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=NO_STORE)
 
     @application.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health(request: Request) -> dict:
+        settings = getattr(request.app.state, "settings", None)
+        return {"status": "ok", "providers": settings.describe() if settings else None}
 
     @application.post("/api/session")
     async def start_session(request: Request, response: Response) -> SessionResult:
@@ -255,7 +274,8 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
         voice = None
         if context:
             recall = partial(memory.reply, session_id=session_id) if memory else None
-            voice = request.app.state.profile_voice.for_profile(context.profile, recall)
+            notes = memory.model_notes if memory else None
+            voice = request.app.state.profile_voice.for_profile(context.profile, recall, notes=notes)
         disconnect = asyncio.create_task(wait_for_disconnect(request))
         pending = asyncio.create_task(conversations.turn(
             session_id, utterance, owner=context.owner if context else None,

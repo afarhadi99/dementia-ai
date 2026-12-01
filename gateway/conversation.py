@@ -43,6 +43,8 @@ class TurnResult(BaseModel):
     reply: TurnText
     audio_base64: str | None
     audio_type: str | None
+    # "contacts" asks the screen to offer the household's trusted contacts (see help_requests.py).
+    action: Literal["contacts"] | None = None
 
 
 class ConversationError(Exception):

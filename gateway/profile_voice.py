@@ -7,8 +7,10 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
+from .help_requests import Channel, help_kind, help_reply
+from .llm import CompanionContext, CompanionModel
 from .conversation import (
     MAX_TEXT_LENGTH,
     NO_SPEECH,
@@ -53,8 +55,13 @@ RELATIONSHIP_QUESTION = re.compile(
     r"(?:(?:who is|tell me about|what is the name of) my (.+)|what is my (.+)'s name|do i have an? (.+))"
 )
 
+if TYPE_CHECKING:
+    from .speech import SpeechService
+
 logger = logging.getLogger(__name__)
 MemoryReply = Callable[[str, list[Message], str], str]
+NotesReader = Callable[[], tuple[str, ...]]
+UNSURE_PREFIX = "I’m not sure about that"
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +77,8 @@ class VoiceProfile:
     preferred_name: str
     people: tuple[VoicePerson, ...] = ()
     form_of_address: str = ""
+    # Trusted contacts the household approved for help requests. Names and relationships only.
+    contacts: tuple[VoicePerson, ...] = ()
 
 
 def _normalize(text: str) -> str:
@@ -132,19 +141,89 @@ def profile_reply(text: str, profile: VoiceProfile, history: list[Message]) -> s
     if person:
         return f"{person.name} is your {person.relationship}."
 
-    return f"I’m not sure about that, {address}. What would you like to talk about?"
+    return f"{UNSURE_PREFIX}, {address}. What would you like to talk about?"
 
 
 class ProfileVoiceProvider:
-    """Process typed or recorded turns with optional local speech models."""
+    """Process typed or recorded turns for a household's shared profile.
 
-    def __init__(self, *, asr_path: str = "", voice_path: str = ""):
+    Speech uses ElevenLabs when the configured SpeechService selects it, and the optional local
+    Piper and faster-whisper models otherwise. The conversation model, when configured, only
+    answers open conversation that the rule-based replies cannot.
+    """
+
+    def __init__(self, *, asr_path: str = "", voice_path: str = "", speech: "SpeechService | None" = None,
+                 model: CompanionModel | None = None):
         self._asr_path = asr_path
         self._voice_path = voice_path
-        self.audio_input = bool(asr_path)
+        self._speech = speech
+        self._model = model
+        self._cloud_stt = speech is not None and speech.stt_provider == "elevenlabs"
+        self._cloud_tts = speech is not None and speech.tts_provider == "elevenlabs"
+        self.audio_input = self._cloud_stt or bool(asr_path)
 
-    def for_profile(self, profile: VoiceProfile, memory_reply: MemoryReply | None = None) -> TurnProvider:
-        return _BoundProfileVoiceProvider(self, profile, self.audio_input, memory_reply)
+    def for_profile(self, profile: VoiceProfile, memory_reply: MemoryReply | None = None, *,
+                    channel: Channel = "browser", notes: NotesReader | None = None,
+                    speak: bool = True) -> TurnProvider:
+        return _BoundProfileVoiceProvider(self, profile, self.audio_input, memory_reply, channel, notes, speak)
+
+    async def _transcribe(self, utterance: AudioInput) -> str:
+        if not self.audio_input:
+            raise ConversationError(422, "Microphone input is unavailable. You can type your message.")
+        if self._cloud_stt:
+            return await self._speech.transcribe(utterance)
+        from .local_speech import transcribe
+
+        try:
+            transcript = (await asyncio.to_thread(transcribe, utterance.data, self._asr_path)).strip()
+        except ValueError:
+            raise ConversationError(422, NO_SPEECH) from None
+        except (ImportError, RuntimeError):
+            raise ConversationError(
+                503, "Microphone input is unavailable right now. You can type your message.",
+            ) from None
+        if not transcript:
+            raise ConversationError(422, NO_SPEECH)
+        if len(transcript) > MAX_TEXT_LENGTH:
+            raise ConversationError(422, "Please try a shorter message.")
+        return transcript
+
+    async def _synthesize(self, reply: str) -> tuple[bytes, str] | None:
+        if self._cloud_tts:
+            return await self._speech.synthesize(reply)
+        if not self._voice_path:
+            return None
+        from .profile_tts import synthesize
+
+        try:
+            audio = await asyncio.to_thread(synthesize, reply, self._voice_path)
+        except Exception as error:  # noqa: BLE001 - Keep the caption when the optional voice fails.
+            logger.warning("Local voice synthesis failed (%s)", type(error).__name__)
+            return None
+        return (audio, "audio/wav") if audio else None
+
+    async def _open_reply(self, transcript: str, history: list[Message], profile: VoiceProfile,
+                          channel: Channel, notes: NotesReader | None) -> str | None:
+        """Ask the conversation model, keeping its answer only if it stays clear of medicine."""
+        if self._model is None:
+            return None
+        try:
+            saved = await asyncio.to_thread(notes) if notes else ()
+        except ConversationError:
+            raise
+        except Exception as error:  # noqa: BLE001 - The model can still answer without notes.
+            logger.warning("Memory notes were unavailable to the model (%s)", type(error).__name__)
+            saved = ()
+        context = CompanionContext(
+            preferred_name=profile.preferred_name, form_of_address=profile.form_of_address,
+            people=tuple((person.name, person.relationship) for person in profile.people),
+            contacts=tuple((person.name, person.relationship) for person in profile.contacts),
+            notes=tuple(saved), channel=channel,
+        )
+        generated = await self._model.reply(context, history, transcript)
+        if not generated or MEDICATION.search(_normalize(generated)):
+            return None
+        return generated
 
     async def respond(
         self,
@@ -153,52 +232,35 @@ class ProfileVoiceProvider:
         *,
         profile: VoiceProfile | Callable[[], VoiceProfile],
         memory_reply: MemoryReply | None = None,
+        channel: Channel = "browser",
+        notes: NotesReader | None = None,
+        speak: bool = True,
     ) -> TurnResult:
-        if isinstance(utterance, AudioInput):
-            if not self.audio_input:
-                raise ConversationError(
-                    422, "Microphone input is unavailable. You can type your message."
-                )
-            from .local_speech import transcribe
-
-            try:
-                transcript = (
-                    await asyncio.to_thread(transcribe, utterance.data, self._asr_path)
-                ).strip()
-            except ValueError:
-                raise ConversationError(422, NO_SPEECH) from None
-            except (ImportError, RuntimeError):
-                raise ConversationError(
-                    503,
-                    "Microphone input is unavailable right now. You can type your message.",
-                ) from None
-            if not transcript:
-                raise ConversationError(422, NO_SPEECH)
-            if len(transcript) > MAX_TEXT_LENGTH:
-                raise ConversationError(422, "Please try a shorter message.")
-        else:
-            transcript = utterance
+        transcript = await self._transcribe(utterance) if isinstance(utterance, AudioInput) else utterance
 
         current_profile = profile() if callable(profile) else profile
-        reply = profile_reply(transcript, current_profile, history)
-        if memory_reply:
-            reply = await asyncio.to_thread(memory_reply, transcript, history, reply)
-        audio = b""
-        if self._voice_path:
-            from .profile_tts import synthesize
+        kind = help_kind(transcript)
+        # An emergency outranks every other answer. Medicine questions keep their dedicated reply.
+        if kind == "emergency" or (kind and not MEDICATION.search(_normalize(transcript))):
+            reply = help_reply(kind, current_profile.contacts, channel=channel)
+            action = "contacts" if channel == "browser" else None
+        else:
+            action = None
+            baseline = profile_reply(transcript, current_profile, history)
+            reply = baseline
+            if memory_reply:
+                reply = await asyncio.to_thread(memory_reply, transcript, history, baseline)
+            # Only the generic fallback is open to the model; every rule-based answer stands.
+            if reply == baseline and baseline.startswith(UNSURE_PREFIX):
+                reply = await self._open_reply(transcript, history, current_profile, channel, notes) or reply
 
-            try:
-                audio = await asyncio.to_thread(synthesize, reply, self._voice_path)
-            except Exception as error:  # noqa: BLE001 - Keep the caption when the optional voice fails.
-                logger.warning(
-                    "Local voice synthesis failed (%s)", type(error).__name__
-                )
-
+        spoken = await self._synthesize(reply) if speak else None
         return TurnResult(
             transcript=transcript,
             reply=reply,
-            audio_base64=base64.b64encode(audio).decode("ascii") if audio else None,
-            audio_type="audio/wav" if audio else None,
+            audio_base64=base64.b64encode(spoken[0]).decode("ascii") if spoken else None,
+            audio_type=spoken[1] if spoken else None,
+            action=action,
         )
 
 
@@ -208,9 +270,15 @@ class _BoundProfileVoiceProvider:
     profile: VoiceProfile
     audio_input: bool
     memory_reply: MemoryReply | None = None
+    channel: Channel = "browser"
+    notes: NotesReader | None = None
+    speak: bool = True
     mode: Literal["household"] = "household"
 
     async def respond(
         self, utterance: str | AudioInput, history: list[Message]
     ) -> TurnResult:
-        return await self.provider.respond(utterance, history, profile=self.profile, memory_reply=self.memory_reply)
+        return await self.provider.respond(
+            utterance, history, profile=self.profile, memory_reply=self.memory_reply, channel=self.channel,
+            notes=self.notes, speak=self.speak,
+        )

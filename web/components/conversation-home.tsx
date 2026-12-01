@@ -11,6 +11,7 @@ import {
 import { CaregiverPanel } from "@/components/caregiver-panel";
 import { CompanionReminders } from "@/components/companion-reminders";
 import { DemoBanner } from "@/components/companion/demo-banner";
+import { HelpPanel } from "@/components/companion/help-panel";
 import { VoiceIndicator } from "@/components/companion/voice-indicator";
 import { SiteHeader } from "@/components/site-header";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -45,12 +46,20 @@ export function ConversationHome({ household, onAccessChanged }: {
   const { activity, voice, session, caption, notice, playbackNotice, ended, audioInput } = conversation;
   const [composerOpen, setComposerOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [answered, setAnswered] = useState(caption);
   const inputRef = useRef<HTMLInputElement>(null);
   const talkRef = useRef<HTMLButtonElement>(null);
   const composerTriggerRef = useRef<HTMLButtonElement>(null);
   const busy = activity === "connecting" || activity === "permission" || activity === "waiting";
   const canSubmit = activity === "idle" || activity === "ready";
   const typingOnly = !!session && !audioInput;
+
+  // When a new reply asks to offer trusted contacts (the person asked for help), open the call panel.
+  if (caption !== answered) {
+    setAnswered(caption);
+    if (conversation.lastAction === "contacts") setHelpOpen(true);
+  }
 
   const statusLabel = activity === "ready" && voice === "speaking" ? "Daylily is speaking"
     : activity === "ready" && voice === "paused" ? "Voice paused"
@@ -185,6 +194,7 @@ export function ConversationHome({ household, onAccessChanged }: {
                     <Square data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" /> End
                   </Button>
                 </div>
+                <HelpPanel contacts={household?.contacts ?? []} demo={!household} open={helpOpen} onOpenChange={setHelpOpen} />
                 {voice !== "silent" && (
                   <Button variant="ghost" className="mx-auto h-auto min-h-12 gap-2 px-4 text-lg font-bold text-primary [&_svg:not([class*='size-'])]:size-5" onClick={conversation.pauseOrResume}>
                     {voice === "paused" ? <Play data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" /> : <Pause data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />}

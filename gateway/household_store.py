@@ -77,6 +77,8 @@ INDEXES: list[IndexSpec] = [
      {"unique": True}),
     ("medication_occurrences", [("schedule_id", ASCENDING), ("status", ASCENDING), ("due_at", ASCENDING)], {}),
     ("medication_occurrence_events", [("occurrence_id", ASCENDING), ("_id", ASCENDING)], {}),
+    ("trusted_contacts", [("id", ASCENDING)], {"unique": True}),
+    ("trusted_contacts", [("household_id", ASCENDING)], {}),
     ("phone_accounts", [("household_id", ASCENDING)], {"unique": True}),
     ("phone_accounts", [("number", ASCENDING)],
      {"unique": True, "partialFilterExpression": {"number": {"$type": "string"}}}),
@@ -313,7 +315,11 @@ class HouseholdStore:
         family = db.family_entries.find(
             {"household_id": household_id}, ["name", "relationship", "caption"], sort=[("_id", ASCENDING)],
         )
-        return {**profile, "sharing_revision": consent["id"], "family": list(family)}
+        # Names and relationships only: the conversation never needs, speaks or stores the numbers.
+        contacts = db.trusted_contacts.find(
+            {"household_id": household_id}, ["name", "relationship"], sort=[("_id", ASCENDING)],
+        )
+        return {**profile, "sharing_revision": consent["id"], "family": list(family), "contacts": list(contacts)}
 
     @staticmethod
     def _family_value(row: Document) -> dict:
@@ -333,7 +339,7 @@ class HouseholdStore:
         is_device = identity.role == "device"
         consent = self.sharing_enabled(db, household_id)
         result = {"role": identity.role, "household_id": household_id, "consent": consent,
-                  "family": [], "devices": [], "caregivers": [], "invitations": []}
+                  "family": [], "contacts": [], "devices": [], "caregivers": [], "invitations": []}
         if is_device and not consent:
             result["profile"] = {"preferred_name": "Companion", "timezone": "UTC",
                                  "form_of_address": "Companion", "setup_mode": "self"}
@@ -350,6 +356,11 @@ class HouseholdStore:
             {"household_id": household_id}, ["id", "name", "relationship", "caption", "photo_version"],
             sort=[("_id", ASCENDING)],
         )]
+        # Shared with paired devices only while profile sharing is on (checked above), so the
+        # companion can offer a "call someone" action.
+        result["contacts"] = list(db.trusted_contacts.find(
+            {"household_id": household_id}, ["id", "name", "relationship", "phone"], sort=[("_id", ASCENDING)],
+        ))
         if not is_device:
             result["devices"] = list(db.devices.find(
                 {"household_id": household_id, "expires_at": {"$gt": now()}}, ["id", "label", "created_at"],

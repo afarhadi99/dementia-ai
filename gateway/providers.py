@@ -12,6 +12,8 @@ from typing import Literal
 import httpx
 from pydantic import ValidationError
 
+from .help_requests import help_kind, help_reply
+from .profile_voice import VoicePerson
 from .conversation import (
     MAX_TEXT_LENGTH,
     NO_SPEECH,
@@ -25,6 +27,10 @@ from .conversation import (
 
 MAX_MODAL_RESPONSE_BYTES = 8 * 1024 * 1024
 
+
+
+# The fictional demo household offers one trusted contact. The web demo never dials it.
+DEMO_CONTACTS = (VoicePerson("Maya", "granddaughter"),)
 
 @dataclass(frozen=True)
 class ModalSettings:
@@ -76,6 +82,9 @@ class DemoProvider:
                 raise ConversationError(422, "Please try a shorter message.")
         else:
             text = utterance
+        if help_kind(text):
+            return TurnResult(transcript=text, reply=help_reply(help_kind(text), DEMO_CONTACTS), audio_base64=None,
+                              audio_type=None, action="contacts")
         return TurnResult(transcript=text, reply=demo_reply(text, history), audio_base64=None, audio_type=None)
 
 

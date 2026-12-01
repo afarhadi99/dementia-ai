@@ -49,6 +49,7 @@ class BrowserDemoTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json(), {
                     "transcript": question, "reply": answer, "audio_base64": None, "audio_type": None,
+                    "action": None,
                 })
 
     def test_sessions_are_isolated_and_end_revokes_access(self):
@@ -81,7 +82,9 @@ class BrowserDemoTest(unittest.TestCase):
         self.assertEqual(self.turn(session_id, "   ").status_code, 422)
         self.assertEqual(self.turn(session_id, "j" * 1_001).status_code, 422)
         self.assertEqual(self.client.post("/api/turn", json={"text": "Hello"}).status_code, 415)
-        self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
+        health = self.client.get("/health").json()
+        self.assertEqual(health["status"], "ok")
+        self.assertEqual(set(health["providers"]), {"llm", "speech"})
 
     def test_request_limit_applies_to_chunked_uploads(self):
         session_id = self.start()

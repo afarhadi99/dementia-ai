@@ -15,12 +15,22 @@ export type FamilyMember = {
   photo_url: string | null;
 };
 
+/** A person the household approved for the companion's "call someone" action. Phone is E.164. */
+export type TrustedContact = {
+  id: string;
+  name: string;
+  relationship: string;
+  phone: string;
+};
+
 export type HouseholdState = {
   role: "owner" | "caregiver" | "device";
   household_id: string;
   profile: HouseholdProfile;
   consent: boolean;
   family: FamilyMember[];
+  /** Owners and caregivers always see these; paired devices only while profile sharing is on. */
+  contacts: TrustedContact[];
   devices: { id: string; label: string; created_at: number }[];
   caregivers: { id: string; email: string }[];
   invitations: { id: string; expires_at: number }[];
@@ -39,6 +49,7 @@ export type MemoryState = { enabled: boolean; notes: MemoryNote[] };
 
 type Account = { email: string; password: string };
 type FamilyDetails = Pick<FamilyMember, "name" | "relationship" | "caption">;
+type ContactDetails = Omit<TrustedContact, "id">;
 export type AccessCode = { code: string; expires_at?: number; id?: string };
 
 export const photoTypes = ["image/jpeg", "image/png", "image/webp"];
@@ -105,6 +116,9 @@ export const householdApi = {
     body: file,
   }),
   removePhoto: (id: string) => json<void>(`${memberPath(id)}/photo`, "DELETE"),
+  addContact: (data: ContactDetails) => json<TrustedContact>("/contacts", "POST", data),
+  saveContact: (id: string, data: Partial<ContactDetails>) => json<TrustedContact>(`/contacts/${encodeURIComponent(id)}`, "PATCH", data),
+  removeContact: (id: string) => json<void>(`/contacts/${encodeURIComponent(id)}`, "DELETE"),
   pairDevice: (label: string) => json<AccessCode>("/devices/pairing", "POST", { label }),
   redeemDevice: (code: string) => json<HouseholdState>("/devices/redeem", "POST", { code }),
   revokeDevice: (id: string) => json<void>(`/devices/${encodeURIComponent(id)}`, "DELETE"),
@@ -126,4 +140,11 @@ export function householdErrorMessage(error: unknown) {
 
 export function householdDate(epochSeconds: number) {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(epochSeconds * 1000);
+}
+
+/** Display a stored E.164 number; US numbers as (202) 555-0143. */
+export function formatPhone(e164: string) {
+  const us = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(e164);
+  // Country codes vary in length, so other numbers stay in their stored international form.
+  return us ? `(${us[1]}) ${us[2]}-${us[3]}` : e164;
 }

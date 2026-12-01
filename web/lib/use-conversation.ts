@@ -341,6 +341,8 @@ export function useConversation(privateSession = false, onAccessChanged?: () => 
   return {
     activity, voice, session, caption, notice, playbackNotice, ended,
     audioInput: session?.audio_input ?? session?.mode === "modal",
+    /** The action the latest reply asked for, such as offering trusted contacts. Cleared with the captions. */
+    lastAction: caption?.action ?? null,
     begin, end, record, sendRecording, submit, pauseOrResume, stopPlayback,
     repeat: () => caption && play(caption),
   };

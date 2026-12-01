@@ -73,13 +73,29 @@ With the same environment active and the local replica set running, run `python 
 
 For personalized household speech, install `gateway/requirements-local-voice.txt` into the same environment and set `PIPER_VOICE_PATH` to the local Piper ONNX voice file beside its matching JSON configuration. Restart the gateway. Without Piper, household replies have captions and can use an available English voice marked as on-device by the browser. The synthetic demo includes its own audio clips.
 
+## Configure providers
+
+Copy [.env.example](.env.example) to `.env` for local development; `dev.py` loads it, and variables already set in your shell win. On Render, set the same variables in the dashboard. Each provider turns on when its credentials are present, and `*_PROVIDER` forces or disables it. `GET /health` reports which providers are active without revealing secrets.
+
+| Area | Variables | Without them |
+| --- | --- | --- |
+| Database | `MONGODB_URI`, `MONGODB_DATABASE` | Local replica set on port 27017 |
+| Conversation model | `ANTHROPIC_API_KEY`, `LLM_MODEL` (default `claude-opus-5-5`), `LLM_EFFORT` (default `low`), `LLM_TIMEOUT_SECONDS`, `LLM_PROVIDER` | Rule-based replies only |
+| Speech | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_TTS_MODEL`, `ELEVENLABS_STT_MODEL`, `VOICE_SPEED` (default `0.9`), `TTS_PROVIDER`, `STT_PROVIDER` | Local Piper and faster-whisper if configured, otherwise captions and typed input |
+| Sample inference | `MODAL_INFERENCE_URL`, `MODAL_KEY`, `MODAL_SECRET` | Scripted sample with prerecorded clips |
+| Telephone | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `PHONE_PUBLIC_BASE_URL`, `PHONE_ALLOWED_NUMBERS`, `PHONE_OUTBOUND_ENABLED` | No phone line |
+
+**How the model is used.** Household conversations stay rule-based for every turn where precision matters: requests for help and emergencies (trusted contacts and 911), any question about medicine (caregiver or pharmacist), confirmed family facts, the person's name, and memory commands. The model only answers open conversation that those rules cannot, with a prompt that announces the AI identity, keeps to one short thought per turn, never corrects or quizzes, and uses only the confirmed details and the person's own saved notes. If the model times out, refuses, or mentions medicine, the companion falls back to its rule-based reply. The public sample stays scripted.
+
+**Provider data flows.** With a model configured, the turn's text, recent turns in the session, the person's preferred name, confirmed family names and relationships, trusted contact names and, with memory on, the person's saved notes are sent to Anthropic to generate the reply. Phone numbers, photos and medication schedules are never sent. With ElevenLabs configured, reply text and approved reminder wording are sent for synthesis, and microphone recordings are sent for transcription. Daylily does not store recordings or transcripts. Review each provider's retention terms before enrolling real households.
+
 ## Deploy to Render
 
-`render.yaml` deploys one Docker web service. Next.js serves the app on Render's port and proxies `/api` to the gateway on loopback. Set `MONGODB_URI` in the Render dashboard to a MongoDB Atlas connection string. Atlas clusters, including the free tier, are replica sets and support the gateway's transactions. Allow Render's outbound addresses in the Atlas network access list.
+`render.yaml` deploys one Docker web service. Next.js serves the app on Render's port and proxies `/api` to the gateway on loopback. Set `MONGODB_URI` in the Render dashboard to a MongoDB Atlas connection string, and add the provider secrets above as needed. Atlas clusters, including the free tier, are replica sets and support the gateway's transactions. Allow Render's outbound addresses in the Atlas network access list.
 
 ## Use Modal
 
-The optional [inference service](inference/README.md) runs speech recognition, language inference and voice synthesis on Modal for the synthetic demo. Set `MODAL_INFERENCE_URL` to the deployed base URL, and set `MODAL_KEY` and `MODAL_SECRET` on the gateway process. Keep these values server-side. Household conversations always use the local provider in this milestone.
+The optional [inference service](inference/README.md) runs speech recognition, language inference and voice synthesis on Modal for the synthetic demo. Set `MODAL_INFERENCE_URL` to the deployed base URL, and set `MODAL_KEY` and `MODAL_SECRET` on the gateway process. Keep these values server-side.
 
 ## Milestone scope
 

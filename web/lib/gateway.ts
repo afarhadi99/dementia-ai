@@ -9,6 +9,8 @@ export type Turn = {
   reply: string;
   audio_base64: string | null;
   audio_type: string | null;
+  /** "contacts" when the person asked for help or to call someone; the companion then offers trusted contacts. */
+  action?: "contacts" | null;
 };
 
 export class GatewayError extends Error {

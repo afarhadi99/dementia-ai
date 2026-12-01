@@ -384,6 +384,7 @@ def resolved_profile(db: Transaction, store: HouseholdStore, identity: Household
     return version, VoiceProfile(
         preferred_name=profile["preferred_name"], form_of_address=profile["form_of_address"],
         people=tuple(VoicePerson(person["name"], person["relationship"]) for person in profile["family"]),
+        contacts=tuple(VoicePerson(contact["name"], contact["relationship"]) for contact in profile["contacts"]),
     )
 
 
@@ -430,7 +431,9 @@ async def talk(request: Request, store: HouseholdStore, config: PhoneConfig,
             if session_id is None:
                 session_id = conversations.start_session(owner=identity.token_hash, profile_version=version)
             recall = partial(memory.reply, session_id=session_id) if memory else None
-            voice = PHONE_PROFILE_PROVIDER.for_profile(profile, recall)
+            notes = memory.model_notes if memory else None
+            configured = getattr(request.app.state, "profile_voice", None) or PHONE_PROFILE_PROVIDER
+            voice = configured.for_profile(profile, recall, channel="phone", notes=notes, speak=False)
             result = await conversations.turn(session_id, incoming.speech, owner=owner, profile_version=version, provider=voice)
             return await run_in_threadpool(finalize_turn, store, config, authorize, incoming.sid, session_id,
                                            version, memory, result.reply)

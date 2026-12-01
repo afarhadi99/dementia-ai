@@ -35,7 +35,26 @@ def stop(process):
             pass
 
 
+def load_env_file(path=ROOT / ".env"):
+    """Read KEY=value lines from .env. Variables already set in the shell take precedence."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip().removeprefix("export ").strip(), value.strip()
+        if value[:1] in {'"', "'"} and value[-1:] == value[:1]:
+            value = value[1:-1]
+        else:
+            value = value.split(" #", 1)[0].strip()
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
 def main():
+    load_env_file()
     node = shutil.which("node")
     next_cli = ROOT / "web/node_modules/next/dist/bin/next"
     if not node or not next_cli.is_file():

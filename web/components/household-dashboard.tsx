@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowRight, CalendarClock, KeyRound, Laptop, LogOut, Phone, ShieldCheck, UserRound, UserRoundPlus, UsersRound } from "lucide-react";
+import { ArrowRight, CalendarClock, KeyRound, Laptop, LogOut, Phone, PhoneCall, ShieldCheck, UserRound, UserRoundPlus, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LogoMark } from "@/components/brand/logo";
 import { HouseholdAccess } from "@/components/household-access";
+import { contactLimit, HouseholdContacts } from "@/components/household-contacts";
 import { HouseholdPeople } from "@/components/household-people";
 import { consentDescription, consentTitle, fieldText, FormProblem, HouseholdEditor, HouseholdFrame, ProfileConsent, ProfileFields, timeZoneLabel } from "@/components/household-shared";
 import { actionClass, outlineActionClass, PageIntro, Panel, PanelHeader, primaryActionClass, StatusPill, SwitchGlyph } from "@/components/household/ui";
@@ -114,9 +115,11 @@ export function HouseholdDashboard() {
   }
 
   const name = state?.profile.preferred_name;
+  const contacts = state?.contacts ?? [];
   const sections = state ? [
     { href: "#participant-title", label: "Profile & sharing", icon: UserRound },
     { href: "#family-title", label: "People", icon: UsersRound },
+    { href: "#contacts-title", label: "Trusted contacts", icon: PhoneCall },
     { href: "#medication-card-title", label: "Reminders & calls", icon: CalendarClock },
     { href: "#devices-title", label: "Devices", icon: Laptop },
     ...(state.role === "owner" ? [{ href: "#caregivers-title", label: "Caregivers", icon: UserRoundPlus }] : []),
@@ -125,6 +128,7 @@ export function HouseholdDashboard() {
   const glance = state ? [
     { href: "#sharing-title", label: "Profile sharing", value: state.consent ? "On" : "Off" },
     { href: "#family-title", label: "People", value: String(state.family.length) },
+    { href: "#contacts-title", label: "Trusted contacts", value: `${contacts.length} of ${contactLimit}` },
     { href: "#devices-title", label: "Paired devices", value: String(state.devices.length) },
     ...(state.role === "owner" ? [{ href: "#caregivers-title", label: "Caregivers", value: String(state.caregivers.length) }] : []),
   ] : [];
@@ -141,7 +145,7 @@ export function HouseholdDashboard() {
       <PageIntro
         eyebrow="Household settings"
         title={name ? <>{name}’s household</> : "Your household"}
-        description="Manage the companion profile, family details, reminders, and who has access."
+        description="Manage the companion profile, family details, trusted contacts, reminders, and who has access."
       >
         {state && <div className="mt-5 flex flex-wrap items-center gap-2">
           <StatusPill tone="garden">{state.role === "owner" ? "You’re the owner" : "You’re a caregiver"}</StatusPill>
@@ -183,8 +187,8 @@ export function HouseholdDashboard() {
 
         <div className="grid min-w-0 gap-6 md:gap-8">
           <nav aria-label="Household at a glance">
-            <ul className={cn("grid grid-cols-2 gap-3", glance.length === 4 ? "md:grid-cols-4" : "md:grid-cols-3")}>
-              {glance.map(({ href, label, value }) => <li key={href} className="min-w-0">
+            <ul className={cn("grid grid-cols-2 gap-3", glance.length === 5 ? "md:grid-cols-5" : "md:grid-cols-4")}>
+              {glance.map(({ href, label, value }) => <li key={href} className={cn("min-w-0", glance.length % 2 === 1 && "last:col-span-2 md:last:col-span-1")}>
                 <a href={href} className="flex h-full min-h-20 flex-col justify-between gap-1 rounded-2xl border border-border bg-card/70 px-4 py-3 transition-colors hover:border-input/50 hover:bg-card">
                   <span className="text-[0.9375rem] font-semibold text-muted-foreground">{label}</span>
                   <span className="font-heading text-[1.75rem] font-semibold leading-none">{value}</span>
@@ -256,6 +260,8 @@ export function HouseholdDashboard() {
           </div>
 
           <HouseholdPeople family={state.family} upsert={upsertMember} remove={(id, message) => update((current) => ({ ...current, family: current.family.filter((item) => item.id !== id) }), message)} />
+
+          <HouseholdContacts contacts={contacts} preferredName={state.profile.preferred_name} sharing={state.consent} update={update} />
 
           <div className="grid gap-6 md:grid-cols-2">
             <EntryCard id="medication-card-title" icon={CalendarClock} title="Medication reminders"

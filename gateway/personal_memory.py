@@ -209,6 +209,14 @@ class TurnMemory:
         with self.store.transaction() as db:
             self.check(db)
 
+    def model_notes(self, limit: int = 20) -> tuple[str, ...]:
+        """The person's own notes for the conversation model, only while memory is on."""
+        with self.store.transaction() as db:
+            household, enabled = self.check(db)
+            if not enabled:
+                return ()
+            return tuple(row["content"] for row in notes_for(db, household)[:limit])
+
     def forget_note(self, db, household, target, history):
         rows = notes_for(db, household)
         if target in {"that", "this", "it"}:
