@@ -279,7 +279,12 @@ class HouseholdStore:
                     for wanted in expected["fields"]
                 ):
                     return "incompatible"
-                return "ready" if indexes[0].get("queryable") else "building"
+                if indexes[0].get("queryable"):
+                    return "ready"
+                provider_status = indexes[0].get("status")
+                if provider_status in {"FAILED", "STALE", "UNKNOWN", "DOES_NOT_EXIST"}:
+                    return provider_status.lower()
+                return "building"
             if model:
                 collection.create_search_index(model)
                 return "building"
