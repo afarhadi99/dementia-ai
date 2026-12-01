@@ -1,0 +1,75 @@
+# Dementia companion prototype
+
+Try a sample conversation as June, or create a local household and give the companion a familiar name and family details. The household companion can remember personal interests and stories across conversations when the person turns memory on. Use fictional details while testing the prototype.
+
+## Start on Windows
+
+Install Node.js 22 or newer and Python 3.11. From the repository root, run the following in PowerShell.
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python -m pip install -r gateway/requirements.txt
+npm ci --prefix web
+.\.venv\Scripts\python dev.py
+```
+
+Open [the companion on localhost](http://127.0.0.1:3000). Choose **Talk** to hear the greeting, then type a question about Maya or June's garden. The default demo plays bundled audio for its scripted replies. Captions work independently of audio playback.
+
+On macOS or Linux, create the environment with `python3.11 -m venv .venv` and use `.venv/bin/python` for the Python commands. The launcher runs both services on loopback. Set `WEB_PORT` or `GATEWAY_PORT` to choose different local ports. Press Ctrl+C to stop.
+
+## Try a household
+
+1. Open [Set up a household](http://127.0.0.1:3000/setup). Choose self-setup or assisted setup, enter the person's preferred name and time zone, and create a sign-in. Profile sharing is optional.
+2. In Household settings, add a fictional family member and relationship. You can attach a captioned JPEG, PNG or WebP. Changes persist in the gateway's local SQLite database.
+3. With sharing enabled, open [Your companion](http://127.0.0.1:3000/companion). Ask about a person by name or relationship. Household replies use the confirmed household facts and local speech services. The June sample remains available at the homepage.
+4. To test a companion device on one computer, create a pairing code and enter it in a separate browser profile. That device can talk and view shared people. Revoke it in Household settings. Caregiver invitations give access to the management view. Store an offline recovery code if you want to reset your password later.
+
+Set `HOUSEHOLD_DB_PATH` before launching to choose the database file. The default on Windows is `%LOCALAPPDATA%\daylily\households.sqlite3`. On Unix it lives under `$XDG_DATA_HOME/daylily` or `~/.local/share/daylily`. This local build stores family facts and normalized photos in SQLite. It relies on the operating system for disk protection. Use a fresh database path for automated or shared-device demonstrations.
+
+## Try memory across conversations
+
+1. On the person's [household companion](http://127.0.0.1:3000/companion), open **My memories** and turn memory on. Use the person's self-setup login or their paired companion device. Profile sharing must also be on. Caregiver logins and the public June sample have no access to these notes.
+2. Say or type “I love growing tomatoes.” Daylily repeats the note it saved. For other short stories, say “Remember that” followed by the detail.
+3. Choose **End**, start a new conversation, and ask “What do I like to grow?” Daylily quotes the saved note and identifies it as something you told it. Notes also survive a gateway restart with the same database.
+4. Say “Forget that” immediately after the quoted reply, or open **My memories** to edit or remove a note. Turning memory off pauses both saving and recall. You can still review and delete notes while memory is off.
+
+Each household currently has one person's profile and can hold 200 notes of up to 300 characters each. Notes, timestamps, versions and a fingerprint of the source session stay in local SQLite. The app keeps the recent conversation in RAM and does not archive recordings or full chat transcripts. Anyone with access to an authorized paired browser can use that person's memories. Removing a note takes effect in the live database. Deletion from historical backups still needs an operational policy before a hosted pilot.
+
+Recall matches words, known variants and a small set of topics in the person's own notes. It can miss paraphrases and asks for clarification when several notes match equally. Confirmed family details take precedence. Medication schedules are managed separately from conversation memory.
+
+## Try a medication reminder
+
+1. Sign in as the person or as an authorized caregiver. In [Medication reminders](http://127.0.0.1:3000/household/medications), choose **Add schedule**. Enter a fictional medication, the exact words the person should see and hear, and one or more daily times. Choose the time zone, start date and, if appropriate, an end date or quiet hours. Approve the wording and save.
+2. To try delivery now, schedule a time a few minutes ahead. With profile sharing on, keep [Your companion](http://127.0.0.1:3000/companion) open and visible on the person's self-setup account or paired device. For spoken reminders, turn on **Read new reminders aloud on this device**. Captions work independently. Automatic sound depends on browser playback permissions. **Read aloud** can replay a current reminder.
+3. At the scheduled time the reminder appears. **I heard you** acknowledges the reminder. **Decline reminder** dismisses it. The caregiver can see the outcome under **Today**. Daylily does not infer whether anyone took medication.
+4. Pause, resume, edit or remove a schedule from the same management page. Quiet hours skip a reminder. Times use the schedule's chosen local time zone. A time skipped by the spring clock change is omitted, and a repeated time during the fall change occurs once.
+
+**Delivery requires a visible, connected companion page.** An unopened reminder expires after 15 minutes. Browsers that reconnect within that window can still display it. The local prototype has no closed-browser push, SMS or telephone delivery. Exact approved wording drives local speech independently of the conversation model. When Piper is unavailable, a browser with an on-device English voice can read it.
+
+Schedules, revisions, and timestamped delivery and response events stay in the household SQLite database. A cancellation stops future delivery and retains the schedule history. On access or a schedule change, the gateway reconciles the current and previous seven local dates. Older unclaimed times that nobody observed may have no recorded outcome. Historical backup retention and restore procedures remain part of the hosted pilot work.
+
+## Enable local microphone input
+
+Install the optional speech dependency and point the gateway at a **local CTranslate2 model directory** containing the English Whisper weights and tokenizer. The recognizer uses CPU inference and reads the model from disk. The following example downloads a pinned model into the user's cache on first setup. Skip the download if you already have the model locally.
+
+```powershell
+.\.venv\Scripts\python -m pip install -r gateway/requirements-local-speech.txt
+$env:DEMO_ASR_PATH = .\.venv\Scripts\python -c "from huggingface_hub import snapshot_download; print(snapshot_download('Systran/faster-whisper-base.en', revision='3d3d5dee26484f91867d81cb899cfcf72b96be6c'))"
+.\.venv\Scripts\python dev.py
+```
+
+Restart the app after changing the environment. Choose **Talk** to start the session, then **Talk** again to record. Grant microphone permission and choose **Send voice** when you have finished your question. This mode recognizes speech locally and plays the matching prerecorded reply. Microphone capture requires localhost or HTTPS.
+
+The demo clips use the same Piper LJSpeech voice selected for Modal. To regenerate them after editing the scripted replies, install Piper 1.4.1 and FFmpeg on the development machine, then run `python -m scripts.build_demo_voice <path-to-en_US-ljspeech-medium.onnx>` from the project root. Keep the model's JSON configuration beside the ONNX file. The resulting clips and caption mapping ship with the web app. [Pinned voice model and attribution](https://huggingface.co/rhasspy/piper-voices/tree/5ec43b186ef915a195d3ddbcfd9916e76c503c3f/en/en_US/ljspeech/medium)
+
+With the same environment active, run `python -m unittest discover -s tests -v` to pass a synthesized WebM question through the real recognizer and gateway and check that ending the session clears access.
+
+For personalized household speech, install `gateway/requirements-local-voice.txt` into the same environment and set `PIPER_VOICE_PATH` to the local Piper ONNX voice file beside its matching JSON configuration. Restart the gateway. Without Piper, household replies have captions and can use an available English voice marked as on-device by the browser. The synthetic demo includes its own audio clips.
+
+## Use Modal
+
+The optional [inference service](inference/README.md) runs speech recognition, language inference and voice synthesis on Modal for the synthetic demo. Set `MODAL_INFERENCE_URL` to the deployed base URL, and set `MODAL_KEY` and `MODAL_SECRET` on the gateway process. Keep these values server-side. Household conversations always use the local provider in this milestone.
+
+## Milestone scope
+
+A turn consists of a short recording or typed message followed by a complete reply. Use one gateway process for active conversations. The [roadmap](PROJECT_PLAN.md) covers semantic retrieval evaluation, a hosted reminder worker, telephone calls, hosted deployment, and video. The local SQLite store and cookie configuration will need a production deployment and privacy review before enrolling real households.

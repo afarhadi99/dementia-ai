@@ -1,0 +1,19 @@
+{
+  "greeting": "Hello, June. I’m Daylily, your AI companion. Would you like to talk about Maya?",
+  "householdGreeting": "Hello. I’m Daylily, your AI companion. What would you like to talk about?",
+  "clips": {
+    "Please check with your caregiver or pharmacist. They can help you decide what to do about your medicine.": "/demo-voice/medicine.mp3",
+    "We can start whenever you’re ready.": "/demo-voice/ready.mp3",
+    "Your name is June.": "/demo-voice/june.mp3",
+    "I’m your AI companion. I’m here to chat with you.": "/demo-voice/companion.mp3",
+    "We’ve just started talking.": "/demo-voice/new-session.mp3",
+    "Maya is your granddaughter.": "/demo-voice/maya.mp3",
+    "You like growing tomatoes in your garden, June.": "/demo-voice/garden.mp3",
+    "Hello, June. Would you like to talk about your garden?": "/demo-voice/hello.mp3",
+    "You’re welcome, June.": "/demo-voice/thanks.mp3",
+    "I’m not sure about that, June. We could talk about your garden or Maya.": "/demo-voice/unknown.mp3",
+    "Tomatoes, June.": "/demo-voice/tomatoes.mp3",
+    "Hello, June. I’m Daylily, your AI companion. Would you like to talk about Maya?": "/demo-voice/greeting.mp3",
+    "Hello. I’m Daylily, your AI companion. What would you like to talk about?": "/demo-voice/household-greeting.mp3"
+  }
+}

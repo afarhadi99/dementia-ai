@@ -1,0 +1,59 @@
+.phone-workspace {
+  display: grid;
+  align-items: start;
+  gap: 1rem;
+}
+
+.phone-status {
+  height: auto;
+  max-width: 100%;
+  padding: 0.25rem 0.55rem;
+  border-radius: 8rem;
+  font-size: 0.8125rem;
+  font-weight: 720;
+  white-space: normal;
+}
+
+.phone-number {
+  font: 600 clamp(1.55rem, 4.7vw, 2rem)/1.18 var(--font-sans);
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.phone-steps {
+  display: grid;
+  gap: 0.42rem;
+  list-style: decimal;
+  padding-inline-start: 1.35rem;
+}
+
+.phone-steps li { padding-inline-start: 0.15rem; }
+.phone-steps li::marker { font-weight: 720; color: var(--primary); }
+
+.phone-subtext {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.9375rem;
+}
+
+.phone-subtext svg { display: inline; width: 1rem; height: 1rem; margin-inline-end: 0.2rem; color: var(--secondary-foreground); }
+.phone-summary dd { overflow-wrap: anywhere; }
+
+.phone-time-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: 0.85rem;
+}
+
+.phone-time-fields input { min-width: 0; max-width: 100%; }
+.phone-check label { min-height: 3rem; align-items: center; }
+
+.phone-history-list > li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+.phone-call-status { text-transform: capitalize; }
+
+@media (min-width: 56rem) {
+  .phone-workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+  .phone-workspace [aria-labelledby="phone-history-title"] { grid-column: span 2; }
+}

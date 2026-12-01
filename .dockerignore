@@ -1,0 +1,16 @@
+.git
+.venv
+.ruff_cache
+.claude
+.agents
+**/__pycache__
+**/node_modules
+web/.next
+web/tsconfig.tsbuildinfo
+tests
+inference
+scripts
+*.sqlite
+*.sqlite3
+.env
+.env.*

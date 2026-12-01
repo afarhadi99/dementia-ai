@@ -1,0 +1,75 @@
+.medication-delivery-note {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #dce3d5;
+  border-radius: 0.9rem;
+  background: #edf1e7;
+  color: #354732;
+}
+
+.medication-workspace { display: grid; align-items: start; gap: 1rem; }
+.medication-section-links { margin-block: -0.55rem 0.4rem; gap: 1.1rem; }
+.medication-section-links a:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+
+.medication-item-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 0.35rem 0.8rem;
+}
+
+.medication-today-list > li,
+.medication-schedule-item { display: grid; gap: 0.7rem; }
+
+.medication-status {
+  height: auto;
+  padding: 0.25rem 0.55rem;
+  border-radius: 8rem;
+  font-size: 0.8125rem;
+  font-weight: 720;
+  white-space: normal;
+}
+
+.medication-status[data-reminder-status="due"] { background: #fae9bd; color: #573709; }
+.medication-status[data-reminder-status="failed"],
+.medication-status[data-reminder-status="unanswered"] { background: #f9e4db; color: #713426; }
+.medication-status[data-reminder-status="quiet"],
+.medication-status[data-reminder-status="declined"],
+.medication-status[data-reminder-status="upcoming"] { background: var(--muted); color: var(--muted-foreground); }
+
+.medication-wording {
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: #fbf6eb;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.medication-schedule-meta,
+.medication-help { color: var(--muted-foreground); font-size: 0.9375rem; }
+.medication-help { border-top: 1px solid var(--border); padding-top: 0.75rem; }
+
+.medication-fieldset { min-width: 0; }
+.medication-field-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: 0.85rem;
+}
+
+.medication-time-row { display: flex; align-items: end; flex-wrap: wrap; gap: 0.35rem 0.6rem; }
+.medication-time-row > [data-slot="field"] { min-width: min(9rem, 100%); flex: 1 0 9rem; }
+.medication-time-row [aria-invalid="true"] { border-color: var(--destructive); }
+
+.medication-fields :where([type="date"], [type="time"], textarea) { min-width: 0; max-width: 100%; }
+.medication-fields textarea { min-height: 5.5rem; }
+.medication-fields textarea:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.medication-check { align-items: center; }
+.medication-check label { min-height: 3rem; align-items: center; cursor: pointer; }
+.medication-check input { margin-top: 0; }
+
+@media (min-width: 56rem) {
+  .medication-workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+  .medication-section-links { display: none; }
+}
