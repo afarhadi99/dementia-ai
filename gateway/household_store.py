@@ -15,7 +15,7 @@ from uuid import uuid4
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import HTTPException, Request
-from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument
+from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument, timeout
 from pymongo.client_session import ClientSession
 from pymongo.collection import Collection
 from pymongo.database import Database
@@ -254,14 +254,24 @@ class HouseholdStore:
         self._client.drop_database(self.database_name)
         self._initialized = False
 
+    def check_ready(self) -> None:
+        """Check database access and transaction support without changing any data."""
+        with timeout(3), self._client.start_session() as session, session.start_transaction(
+            read_concern=ReadConcern("snapshot"),
+        ):
+            self._database["meta"].find_one({"_id": "schema"}, {"_id": 1}, session=session)
+
     @contextmanager
     def transaction(self, *, write: bool = False):
         self.initialize()
-        with self._write_lock if write else nullcontext(), self._client.start_session() as session:
-            with session.start_transaction(
+        with (
+            self._write_lock if write else nullcontext(),
+            self._client.start_session() as session,
+            session.start_transaction(
                 read_concern=ReadConcern("snapshot"), write_concern=WriteConcern("majority"),
-            ):
-                yield Transaction(self._database, session)
+            ),
+        ):
+            yield Transaction(self._database, session)
 
     @staticmethod
     def _identity(db: Transaction, digest: str | None) -> HouseholdIdentity | None:

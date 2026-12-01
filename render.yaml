@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
-    healthCheckPath: /
+    healthCheckPath: /api/ready
     autoDeploy: true
     # Secrets marked `sync: false` are entered in the Render dashboard; see .env.example.
     envVars:

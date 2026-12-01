@@ -17,19 +17,19 @@ Plan for an English-language, US family pilot with one full-stack engineer and p
 | Component | First implementation | Responsibility |
 | --- | --- | --- |
 | Web | Next.js, TypeScript, shadcn/ui, Tailwind | Responsive caregiver and companion views, sign-in, invitations, device pairing, typed and spoken interaction |
-| Application and voice gateway | Python/FastAPI on a paid Render web service | One authorization and conversation service for web and phone. Issue short-lived scoped sessions. Adapt browser microphone audio and Twilio audio to the same internal turn format |
-| Inference | Authenticated Modal services | Speech-to-text, streaming LLM, text-to-speech, and a text embedding model. Benchmark an instruction-tuned model via vLLM, a Whisper-family recognizer and a streaming or phrase-level TTS candidate. Pin selected weights, licenses and versions after measurement |
-| Durable state | Managed PostgreSQL with pgvector, plus private object storage for photos | Household membership, sharing permissions, care plans, schedules, conversation memories, source versions, call outcomes. Use expiring links for authorized photo views |
-| Jobs | Persistent Render background worker with a PostgreSQL job table | Claim due reminders, place approved calls, process memory updates and erasure. Share domain code with the API. Write a reminder occurrence and its job in the same transaction |
-| Telephone | Twilio Programmable Voice, a local number and bidirectional Media Streams | Inbound calls, approved outbound calls, signed status callbacks. Modal supplies the assistant voice on both channels |
+| Application and voice gateway | Next.js and FastAPI in one Render Docker service | One authorization and conversation service for web and phone. Render hosts the current public preview |
+| Inference | Modal Model API, ElevenLabs speech options, Voyage or local embeddings | The same companion response logic handles browser and phone turns. The browser sends a short recording or text and receives a complete reply |
+| Durable state | MongoDB replica set or Atlas | Transactional household membership, sharing, photos, versioned notes and embeddings, reminder schedules, and call outcomes |
+| Scheduled jobs | Optional loop in the gateway, with MongoDB dispatch claims | Claim each current, consented reminder once and reconcile signed callbacks. The hosted pilot needs an always-on process |
+| Telephone | Twilio Programmable Voice with Gather and Say | Keypad verification, spoken inbound turns, opt-in outbound reminders, and signed status callbacks |
 
-**Why Render first.** Its documented WebSocket support, background workers, and managed Postgres vector extension cover this design directly. Keep web, API and worker in portable containers. On Railway use the same three processes, an always-on gateway and worker, and a Postgres deployment with the vector extension verified. Test an active call during redeploy on the chosen host. A broken phone stream needs a graceful call ending or handoff, while a browser can reconnect. Both hosts can carry WebSockets. [Render WebSockets](https://render.com/docs/websocket) · [Render workers](https://render.com/docs/background-workers) · [Render Postgres extensions](https://render.com/docs/postgresql-extensions) · [Railway networking](https://docs.railway.com/networking/public-networking/specs-and-limits)
+The current Render service runs the public preview. Reliable scheduled calls require an always-on instance because the scheduler must run when browsers are closed. MongoDB stores durable state independently of the web service. A portable container preserves the option to move the app to Railway. [Render free-instance limits](https://render.com/docs/free) · [Render background workers](https://render.com/docs/background-workers)
 
-**A spoken turn.** Audio reaches the gateway over a secure WebSocket. The gateway detects the end of a turn, obtains the transcript from Modal, checks the session identity, fetches permitted context and streams a short reply through Modal TTS. Speech or a tap can interrupt playback and cancel pending generation. On a phone, transcode to and from Twilio's 8 kHz μ-law format, clear queued audio on interruption and track playback acknowledgments. Speak medication reminders through a dedicated template. Keep a short prerecorded service-unavailable message for inference outages. [Modal voice example](https://modal.com/docs/examples/llm-voice-chat) · [Twilio stream protocol](https://www.twilio.com/docs/voice/media-streams/websocket-messages)
+Browser recordings use the gateway's transcription and synthesis providers. Twilio transcribes phone turns and speaks their replies. Both channels share identity checks, household memory, and companion response rules. Scheduled medication reminders use the approved wording directly. Bidirectional media streaming and measured barge-in remain later voice improvements. [Twilio Gather](https://www.twilio.com/docs/voice/twiml/gather) · [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams)
 
 ## Memory that the person controls
 
-The browser prototype implements the first version of Phase 3 using versioned SQLite notes and keyword retrieval scoped to the household's single participant. Each recalled answer quotes a current note. It supports explicit save requests and common first-person statements. Self-setup accounts and paired companion devices can manage notes. Semantic retrieval, explicit sharing of individual notes with caregivers, backup erasure on restore and a human-reviewed pilot evaluation remain open.
+The prototype stores versioned notes in MongoDB. It supports keyword retrieval and optional semantic retrieval scoped to the household's single participant. Self-setup accounts and paired companion devices can manage notes. Production threshold calibration, individual note sharing with caregivers, backup erasure on restore and human review remain open.
 
 | Information | Source and access | Example behavior |
 | --- | --- | --- |
@@ -43,7 +43,14 @@ Let the person say “remember this,” “forget that,” or turn memory off. S
 
 ## Delivery phases
 
-The Phase 4 browser implementation lets the person or an authorized caregiver set daily medication times, approve exact wording and manage effective dates, quiet hours and pauses. A visible companion page presents due reminders within a 15-minute window and optionally reads them aloud. Today shows delivery and acknowledgment separately from taking medication. The local implementation uses SQLite and reconciles reminders on access. A continuously running hosted worker and telephone delivery are later milestones. [Try a medication reminder](README.md#try-a-medication-reminder)
+| Phase | Current status | Remaining acceptance work |
+| --- | --- | --- |
+| 0–1 · Prototype and setup | Implemented and hosted, including household setup, sharing, pairing and invitations | Observe setup on a real phone and record completion time |
+| 2 · Browser conversation | Typed and spoken turns implemented with configurable providers and fallback | Test physical iOS and Android devices, voice interruption and warm/cold latency |
+| 3 · Memory | Versioned MongoDB notes, scoped keyword and optional semantic retrieval, synthetic evaluation | Enable and calibrate the chosen embedding model on held-out cases and review answer quality |
+| 4 · Medication reminders | Schedule editing, quiet hours, browser reminders and Today outcomes implemented | Verify hosted reminders after provider or gateway interruption |
+| 5 · Telephone | Signed Twilio webhooks, PIN verification, inbound conversation and outbound scheduling implemented | Provision a test line, verify the live inbound and scheduled outbound flows, and confirm no duplicate or wrong-party disclosure |
+| 6–7 · Pilot and video | Planned | Complete supervised pilot criteria and backup/restore before evaluating video |
 
 Estimates below assume one engineer working sequentially. Phases 0–6 total roughly **11–16 weeks** to complete a small supervised pilot. Recruitment, vendor review, and access to real devices can add calendar time. Each phase has a demonstrable exit condition.
 

@@ -51,7 +51,7 @@ Recall matches words, known variants and a small set of topics in the person's o
 3. At the scheduled time the reminder appears. **I heard you** acknowledges the reminder. **Decline reminder** dismisses it. The caregiver can see the outcome under **Today**. Daylily does not infer whether anyone took medication.
 4. Pause, resume, edit or remove a schedule from the same management page. Quiet hours skip a reminder. Times use the schedule's chosen local time zone. A time skipped by the spring clock change is omitted, and a repeated time during the fall change occurs once.
 
-**Delivery requires a visible, connected companion page.** An unopened reminder expires after 15 minutes. Browsers that reconnect within that window can still display it. The local prototype has no closed-browser push, SMS or telephone delivery. Exact approved wording drives local speech independently of the conversation model. When Piper is unavailable, a browser with an on-device English voice can read it.
+**Browser delivery requires a visible, connected companion page.** An unopened reminder expires after 15 minutes. Browsers that reconnect within that window can still display it. The gateway can also deliver a reminder by phone when Twilio and recipient consent are configured. Approved wording is spoken independently of the conversation model.
 
 Schedules, revisions, and timestamped delivery and response events stay in the household's MongoDB database. A cancellation stops future delivery and retains the schedule history. On access or a schedule change, the gateway reconciles the current and previous seven local dates. Older unclaimed times that nobody observed may have no recorded outcome. Historical backup retention and restore procedures remain part of the hosted pilot work.
 
@@ -75,7 +75,7 @@ For personalized household speech, install `gateway/requirements-local-voice.txt
 
 ## Configure providers
 
-Copy [.env.example](.env.example) to `.env` for local development; `dev.py` loads it, and variables already set in your shell win. On Render, set the same variables in the dashboard. Each provider turns on when its credentials are present, and `*_PROVIDER` forces or disables it. `GET /health` reports which providers are active without revealing secrets.
+Copy [.env.example](.env.example) to `.env` for local development. `dev.py` loads it, and variables already set in your shell win. On Render, set the same variables in the dashboard. `GET /api/health` reports configured providers without revealing credentials or making billable inference requests.
 
 | Area | Variables | Without them |
 | --- | --- | --- |
@@ -93,6 +93,17 @@ Copy [.env.example](.env.example) to `.env` for local development; `dev.py` load
 ## Deploy to Render
 
 `render.yaml` deploys one Docker web service. Next.js serves the app on Render's port and proxies `/api` to the gateway on loopback. Set `MONGODB_URI` in the Render dashboard to a MongoDB Atlas connection string, and add the provider secrets above as needed. Atlas clusters, including the free tier, are replica sets and support the gateway's transactions. Allow Render's outbound addresses in the Atlas network access list.
+
+Use `/api/ready` as the Render health check. It checks MongoDB with a bounded, read-only transaction and verifies that an enabled phone worker is running. Run `python -m scripts.smoke_deployment https://dementia-ai.onrender.com` after deploy to check the public demo, MongoDB readiness and access checks with synthetic input.
+
+### Verify a telephone pilot
+
+1. Use an always-on Render instance for scheduled calls. Set the Twilio credentials and `PHONE_PUBLIC_BASE_URL` to the app's HTTPS origin. Configure the voice-capable Twilio number to send its incoming-call POST to `/api/phone/incoming` at that origin. Start with `PHONE_OUTBOUND_ENABLED=0`.
+2. Use the **Phone settings** page in a synthetic household. Link a staff-owned number and choose a PIN. Call the Twilio number from that phone, enter the PIN, and ask about a fictional detail saved in the browser.
+3. Set `PHONE_ALLOWED_NUMBERS` to the approved staff test number and enable outbound calls. Request reminder calls in Phone settings, call in again to verify, and explicitly opt in by keypad. Schedule one synthetic reminder outside both quiet-hours windows. Close the companion browser and verify the phone rings at the scheduled time.
+4. Make sure personal wording follows both the acceptance prompt and PIN. Confirm that a wrong PIN or voicemail hears only generic prompts. Acknowledge once and check Today. Exercise pause and opt-out with another synthetic schedule before involving a household.
+
+[Twilio incoming-call setup](https://www.twilio.com/docs/voice/quickstart/server) · [Render free-instance limits](https://render.com/docs/free)
 
 ## Use Modal
 

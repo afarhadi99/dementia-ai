@@ -5,18 +5,40 @@ import os
 import unittest
 from email.parser import BytesParser
 from email.policy import default
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
+from pymongo.errors import ServerSelectionTimeoutError
 
 from gateway.app import create_app
 from gateway.conversation import MAX_AUDIO_BYTES, AudioInput, TurnResult
+from gateway.household_store import HouseholdStore
 from gateway.providers import DemoProvider, ModalProvider, ModalSettings
 
 
 def text_parts(session_id: str, text: str) -> dict:
     return {"session_id": (None, session_id), "text": (None, text)}
+
+
+class ReadinessTest(unittest.TestCase):
+    def test_health_and_readiness_have_distinct_status_and_hide_database_errors(self):
+        store = Mock(spec=HouseholdStore)
+        with TestClient(create_app(DemoProvider(), store)) as client:
+            health = client.get("/api/health")
+            self.assertEqual(health.status_code, 200)
+            self.assertEqual(health.json(), client.get("/health").json())
+            self.assertEqual(health.headers["cache-control"], "no-store")
+            store.check_ready.assert_not_called()
+
+            ready = client.get("/api/ready")
+            self.assertEqual(ready.status_code, 200)
+            self.assertEqual(ready.json(), {"status": "ready", "database": "mongodb"})
+            store.check_ready.side_effect = ServerSelectionTimeoutError("internal database address")
+            unavailable = client.get("/api/ready")
+            self.assertEqual(unavailable.status_code, 503)
+            self.assertEqual(unavailable.json(), {"status": "unavailable", "database": "unavailable"})
+            self.assertEqual(unavailable.headers["cache-control"], "no-store")
 
 
 class BrowserDemoTest(unittest.TestCase):

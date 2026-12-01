@@ -3,10 +3,10 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 from collections.abc import AsyncIterator
-import logging
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
@@ -16,12 +16,14 @@ import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from pymongo.errors import PyMongoError
 from python_multipart.exceptions import MultipartParseError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
+from .contacts import create_contacts_router
 from .conversation import (
     MAX_AUDIO_BYTES,
     MAX_TEXT_LENGTH,
@@ -31,12 +33,11 @@ from .conversation import (
     TurnProvider,
     TurnResult,
 )
-from .contacts import create_contacts_router
-from .households import HouseholdStore, check_mutation, create_household_router
 from .embeddings import create_embedder
+from .households import HouseholdStore, check_mutation, create_household_router
 from .llm import create_companion_model
-from .memory_retrieval import NoteRetriever
 from .medications import create_medication_router
+from .memory_retrieval import NoteRetriever
 from .personal_memory import TurnMemory, memory_router
 from .phone_config import PhoneConfig
 from .phone_dispatch import create_phone_status_router, run_phone_dispatch
@@ -208,6 +209,7 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
             application.state.conversations = conversations
             sweeper = asyncio.create_task(expire_idle_sessions(conversations))
             phone_worker = asyncio.create_task(run_phone_dispatch(store, phone)) if phone and phone.outbound_enabled else None
+            application.state.phone_worker = phone_worker
             try:
                 yield
             finally:
@@ -234,10 +236,28 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
     async def handle_conversation_error(_request: Request, error: ConversationError) -> JSONResponse:
         return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=NO_STORE)
 
-    @application.get("/health")
-    async def health(request: Request) -> dict:
+    @application.get("/api/health")
+    @application.get("/health", include_in_schema=False)
+    async def health(request: Request, response: Response) -> dict:
+        response.headers.update(NO_STORE)
         settings = getattr(request.app.state, "settings", None)
-        return {"status": "ok", "providers": settings.describe() if settings else None}
+        phone = getattr(request.app.state, "phone_config", None)
+        return {
+            "status": "ok",
+            "providers": settings.describe() if settings else None,
+            "phone": {"inbound_configured": phone is not None, "outbound_enabled": bool(phone and phone.outbound_enabled)},
+        }
+
+    @application.get("/api/ready", include_in_schema=False)
+    async def ready(request: Request) -> JSONResponse:
+        try:
+            await run_in_threadpool(store.check_ready)
+        except PyMongoError:
+            return JSONResponse({"status": "unavailable", "database": "unavailable"}, status_code=503, headers=NO_STORE)
+        worker = getattr(request.app.state, "phone_worker", None)
+        if worker is not None and worker.done():
+            return JSONResponse({"status": "unavailable", "phone_worker": "stopped"}, status_code=503, headers=NO_STORE)
+        return JSONResponse({"status": "ready", "database": "mongodb"}, headers=NO_STORE)
 
     @application.post("/api/session")
     async def start_session(request: Request, response: Response) -> SessionResult:
