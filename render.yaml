@@ -21,7 +21,7 @@ services:
       - key: MODAL_PROXY_TOKEN_SECRET
         sync: false
       - key: LLM_MODEL
-        sync: false
+        value: deepseek-ai/DeepSeek-V4.1-Flash
       - key: VOYAGE_API_KEY
         sync: false
       - key: ELEVENLABS_API_KEY
