@@ -82,8 +82,27 @@ class RequestTest(unittest.TestCase):
         self.assertEqual(body["model"], "deepseek-ai/DeepSeek-V4.1-Flash")
         self.assertEqual(body["max_tokens"], 1024)
         self.assertFalse(body["stream"])
+        self.assertNotIn("reasoning_effort", body)
+        affinity = request.headers["modal-routing-affinity-key"]
+        self.assertRegex(affinity, r"^[0-9a-f]{32}$")
+        self.assertNotIn("June", affinity)
         self.assertEqual(body["messages"][0], {"role": "system", "content": system_prompt(JUNE)})
         self.assertEqual(body["messages"][-1], {"role": "user", "content": "What a nice day."})
+
+    def test_reasoning_effort_is_sent_only_when_configured(self):
+        server = FakeServer()
+        reply(server, LLMSettings(**{**MODAL.__dict__, "reasoning_effort": "low"}))
+        self.assertEqual(json.loads(server.requests[0].content)["reasoning_effort"], "low")
+
+    def test_affinity_key_is_stable_per_household_prompt(self):
+        server = FakeServer()
+        reply(server)
+        reply(server)
+        other = CompanionContext(preferred_name="Walt", form_of_address="")
+        reply(server, context=other)
+        keys = [request.headers["modal-routing-affinity-key"] for request in server.requests]
+        self.assertEqual(keys[0], keys[1])
+        self.assertNotEqual(keys[0], keys[2])
 
     def test_configured_model_name_is_sent(self):
         server = FakeServer()

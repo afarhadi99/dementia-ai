@@ -65,6 +65,9 @@ class LLMSettings:
     model: str = DEFAULT_LLM_MODEL
     max_tokens: int = 1024
     timeout_seconds: float = 12.0
+    # Unset sends no reasoning_effort: DeepSeek then answers directly, which measured fastest
+    # for one-sentence companion turns. "low" | "medium" | "high" turn reasoning on.
+    reasoning_effort: str = ""
     base_url: str = ""
     proxy_token_id: str = field(default="", repr=False)
     proxy_token_secret: str = field(default="", repr=False)
@@ -134,6 +137,13 @@ class Settings:
         }
 
 
+def _reasoning_effort(env: Mapping[str, str]) -> str:
+    value = _text(env, "LLM_REASONING_EFFORT").lower()
+    if value not in ("", "low", "medium", "high"):
+        raise ConfigurationError("LLM_REASONING_EFFORT must be low, medium or high (or unset).")
+    return value
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     env = os.environ if env is None else env
 
@@ -154,6 +164,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         model=_text(env, "LLM_MODEL", DEFAULT_LLM_MODEL),
         max_tokens=int(_number(env, "LLM_MAX_TOKENS", 1024, 64, 16000)),
         timeout_seconds=_number(env, "LLM_TIMEOUT_SECONDS", 12.0, 1.0, 60.0),
+        reasoning_effort=_reasoning_effort(env),
         base_url=llm_url,
         proxy_token_id=token_id,
         proxy_token_secret=token_secret,

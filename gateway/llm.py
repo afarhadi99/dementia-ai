@@ -9,6 +9,7 @@ Prompts, transcripts, notes, names and replies never reach the logs; failures lo
 """
 
 import asyncio
+import hashlib
 import logging
 import re
 import unicodedata
@@ -227,12 +228,19 @@ class ModalCompanionModel:
             follow_redirects=False,
         )
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, system: str) -> dict[str, str]:
         token = f"{self._settings.proxy_token_id}.{self._settings.proxy_token_secret}"
-        return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        return {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            # Routes a household's turns to the same replica so its fixed prompt prefix stays cached.
+            # Only a hash is sent, never the prompt.
+            "Modal-Routing-Affinity-Key": hashlib.sha256(system.encode()).hexdigest()[:32],
+        }
 
     async def _post(self, body: dict[str, Any]) -> httpx.Response:
-        response = await self._client.post(self._url, headers=self._headers(), json=body)
+        headers = self._headers(body["messages"][0]["content"])
+        response = await self._client.post(self._url, headers=headers, json=body)
         if response.status_code == 429:
             # Modal's per-workspace concurrency and token limits: one short, bounded retry.
             try:
@@ -241,7 +249,7 @@ class ModalCompanionModel:
                 wait = 1.0
             if wait <= MAX_RETRY_AFTER_SECONDS:
                 await asyncio.sleep(max(wait, 0.2))
-                response = await self._client.post(self._url, headers=self._headers(), json=body)
+                response = await self._client.post(self._url, headers=headers, json=body)
         return response
 
     async def reply(self, context: CompanionContext, history: list[Message], text: str) -> str | None:
@@ -254,6 +262,8 @@ class ModalCompanionModel:
             "messages": [{"role": "system", "content": system_prompt(context)}, *build_messages(history, text)],
             "stream": False,
         }
+        if settings.reasoning_effort:
+            body["reasoning_effort"] = settings.reasoning_effort
         try:
             async with asyncio.timeout(settings.timeout_seconds + TIMEOUT_MARGIN_SECONDS):
                 response = await self._post(body)
