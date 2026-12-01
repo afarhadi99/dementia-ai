@@ -11,7 +11,7 @@ const commitments = [
   },
   {
     title: "Memory notes are visible, editable and deletable",
-    body: "Personal memory is off by default. When it is on, the person can read every note, correct it, or remove it, and turning memory off stops both saving and recall.",
+    body: "Personal memory is off by default. With memory on, Daylily can use MongoDB Atlas to find saved notes by meaning. The person can read, correct or remove notes, and can pause saving and recall at any time.",
   },
   {
     title: "No recordings, no archived transcripts",

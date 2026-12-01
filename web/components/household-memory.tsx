@@ -132,7 +132,7 @@ export function MemoryScreen() {
                 title={`Turn memory ${access.memory.enabled ? "off" : "on"}?`}
                 description={access.memory.enabled
                   ? "Daylily will stop saving and using notes from conversation. You can still review, edit, or forget them here."
-                  : "Daylily may save short interests you share and bring them up in a later conversation. You can edit or forget any saved note here."}
+                  : "Daylily may save short notes and use a cloud search service to find them by meaning when you ask. You can edit or forget a saved note here at any time."}
                 saveLabel={`Turn memory ${access.memory.enabled ? "off" : "on"}`}
                 onSave={async () => {
                   const enabled = !access.memory.enabled;
