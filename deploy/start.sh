@@ -2,7 +2,9 @@
 # Run the gateway on loopback and the web app on Render's public port; exit if either stops.
 set -e
 export HOUSEHOLD_ALLOWED_ORIGIN="${HOUSEHOLD_ALLOWED_ORIGIN:-$RENDER_EXTERNAL_URL}"
-mkdir -p "$(dirname "$HOUSEHOLD_DB_PATH")"
+if [ -z "$MONGODB_URI" ]; then
+  echo "MONGODB_URI is not set. Household features need a MongoDB replica set such as Atlas." >&2
+fi
 python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8000 --no-access-log --proxy-headers &
 gateway=$!
 cd web

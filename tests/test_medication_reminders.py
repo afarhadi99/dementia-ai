@@ -2,16 +2,15 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from gateway.app import create_app
-from gateway.household_store import COOKIE_NAME, HouseholdStore
+from gateway.household_store import COOKIE_NAME
 from gateway.providers import DemoProvider
+from gateway.testing import reopened, temporary_store
 
 HOUSEHOLD = "/api/household"
 MEDICATIONS = f"{HOUSEHOLD}/medications"
@@ -25,8 +24,8 @@ def timestamp(value):
 
 class MedicationReminderTest(unittest.TestCase):
     def setUp(self):
-        folder = self.enterContext(TemporaryDirectory())
-        self.database = Path(folder) / "household.sqlite"
+        self.store = temporary_store()
+        self.addCleanup(self.store.drop)
         self.clock = timestamp("2026-12-01T08:30:00Z")
         self.enterContext(
             patch("gateway.medications.now", side_effect=lambda: self.clock)
@@ -35,9 +34,9 @@ class MedicationReminderTest(unittest.TestCase):
     def at(self, time):
         self.clock = timestamp(time)
 
-    def client(self):
+    def client(self, store=None):
         return TestClient(
-            create_app(DemoProvider(), HouseholdStore(self.database)),
+            create_app(DemoProvider(), store or self.store),
             base_url="https://testserver",
             headers={"X-Companion-Request": "1"},
         )
@@ -613,7 +612,7 @@ class MedicationReminderTest(unittest.TestCase):
             self.assertEqual(self.today(client)["09:00"]["status"], "delivered")
             self.assert_action(client, occurrence["id"], "acknowledge", 204)
 
-        with self.client() as restarted:
+        with self.client(reopened(self.store)) as restarted:
             restarted.post(
                 f"{HOUSEHOLD}/login", json={"email": email, "password": PASSWORD}
             ).raise_for_status()

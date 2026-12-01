@@ -4,7 +4,14 @@ Try a sample conversation as June, or create a local household and give the comp
 
 ## Start on Windows
 
-Install Node.js 22 or newer and Python 3.11. From the repository root, run the following in PowerShell.
+Install Node.js 22 or newer, Python 3.11 and Docker. Household data lives in MongoDB, and the gateway uses multi-document transactions, so MongoDB must run as a replica set. Start a local single-node replica set once:
+
+```powershell
+docker run -d --name daylily-mongo -p 27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+docker exec daylily-mongo mongosh --quiet --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]})"
+```
+
+The gateway connects to `mongodb://127.0.0.1:27017/?directConnection=true` by default. To use MongoDB Atlas or another server instead, set `MONGODB_URI` to its connection string. `MONGODB_DATABASE` chooses the database name and defaults to `daylily`. Then, from the repository root, run the following in PowerShell.
 
 ```powershell
 py -3.11 -m venv .venv
@@ -20,11 +27,11 @@ On macOS or Linux, create the environment with `python3.11 -m venv .venv` and us
 ## Try a household
 
 1. Open [Set up a household](http://127.0.0.1:3000/setup). Choose self-setup or assisted setup, enter the person's preferred name and time zone, and create a sign-in. Profile sharing is optional.
-2. In Household settings, add a fictional family member and relationship. You can attach a captioned JPEG, PNG or WebP. Changes persist in the gateway's local SQLite database.
+2. In Household settings, add a fictional family member and relationship. You can attach a captioned JPEG, PNG or WebP. Changes persist in MongoDB.
 3. With sharing enabled, open [Your companion](http://127.0.0.1:3000/companion). Ask about a person by name or relationship. Household replies use the confirmed household facts and local speech services. The June sample remains available at the homepage.
 4. To test a companion device on one computer, create a pairing code and enter it in a separate browser profile. That device can talk and view shared people. Revoke it in Household settings. Caregiver invitations give access to the management view. Store an offline recovery code if you want to reset your password later.
 
-Set `HOUSEHOLD_DB_PATH` before launching to choose the database file. The default on Windows is `%LOCALAPPDATA%\daylily\households.sqlite3`. On Unix it lives under `$XDG_DATA_HOME/daylily` or `~/.local/share/daylily`. This local build stores family facts and normalized photos in SQLite. It relies on the operating system for disk protection. Use a fresh database path for automated or shared-device demonstrations.
+Set `MONGODB_DATABASE` before launching to choose the database. Family facts and normalized photos are stored in MongoDB, so protect the database with the provider's access controls and encryption at rest. Use a fresh database name for automated or shared-device demonstrations. Run one gateway process per database: writes are serialized inside the process.
 
 ## Try memory across conversations
 
@@ -33,7 +40,7 @@ Set `HOUSEHOLD_DB_PATH` before launching to choose the database file. The defaul
 3. Choose **End**, start a new conversation, and ask “What do I like to grow?” Daylily quotes the saved note and identifies it as something you told it. Notes also survive a gateway restart with the same database.
 4. Say “Forget that” immediately after the quoted reply, or open **My memories** to edit or remove a note. Turning memory off pauses both saving and recall. You can still review and delete notes while memory is off.
 
-Each household currently has one person's profile and can hold 200 notes of up to 300 characters each. Notes, timestamps, versions and a fingerprint of the source session stay in local SQLite. The app keeps the recent conversation in RAM and does not archive recordings or full chat transcripts. Anyone with access to an authorized paired browser can use that person's memories. Removing a note takes effect in the live database. Deletion from historical backups still needs an operational policy before a hosted pilot.
+Each household currently has one person's profile and can hold 200 notes of up to 300 characters each. Notes, timestamps, versions and a fingerprint of the source session stay in MongoDB. The app keeps the recent conversation in RAM and does not archive recordings or full chat transcripts. Anyone with access to an authorized paired browser can use that person's memories. Removing a note takes effect in the live database. Deletion from historical backups still needs an operational policy before a hosted pilot.
 
 Recall matches words, known variants and a small set of topics in the person's own notes. It can miss paraphrases and asks for clarification when several notes match equally. Confirmed family details take precedence. Medication schedules are managed separately from conversation memory.
 
@@ -46,7 +53,7 @@ Recall matches words, known variants and a small set of topics in the person's o
 
 **Delivery requires a visible, connected companion page.** An unopened reminder expires after 15 minutes. Browsers that reconnect within that window can still display it. The local prototype has no closed-browser push, SMS or telephone delivery. Exact approved wording drives local speech independently of the conversation model. When Piper is unavailable, a browser with an on-device English voice can read it.
 
-Schedules, revisions, and timestamped delivery and response events stay in the household SQLite database. A cancellation stops future delivery and retains the schedule history. On access or a schedule change, the gateway reconciles the current and previous seven local dates. Older unclaimed times that nobody observed may have no recorded outcome. Historical backup retention and restore procedures remain part of the hosted pilot work.
+Schedules, revisions, and timestamped delivery and response events stay in the household's MongoDB database. A cancellation stops future delivery and retains the schedule history. On access or a schedule change, the gateway reconciles the current and previous seven local dates. Older unclaimed times that nobody observed may have no recorded outcome. Historical backup retention and restore procedures remain part of the hosted pilot work.
 
 ## Enable local microphone input
 
@@ -62,9 +69,13 @@ Restart the app after changing the environment. Choose **Talk** to start the ses
 
 The demo clips use the same Piper LJSpeech voice selected for Modal. To regenerate them after editing the scripted replies, install Piper 1.4.1 and FFmpeg on the development machine, then run `python -m scripts.build_demo_voice <path-to-en_US-ljspeech-medium.onnx>` from the project root. Keep the model's JSON configuration beside the ONNX file. The resulting clips and caption mapping ship with the web app. [Pinned voice model and attribution](https://huggingface.co/rhasspy/piper-voices/tree/5ec43b186ef915a195d3ddbcfd9916e76c503c3f/en/en_US/ljspeech/medium)
 
-With the same environment active, run `python -m unittest discover -s tests -v` to pass a synthesized WebM question through the real recognizer and gateway and check that ending the session clears access.
+With the same environment active and the local replica set running, run `python -m unittest discover -s tests -v`. Each test creates and drops its own database. Set `MONGODB_TEST_URI` to use a replica set other than the local default. The spoken demo test passes a synthesized WebM question through the real recognizer and gateway and checks that ending the session clears access.
 
 For personalized household speech, install `gateway/requirements-local-voice.txt` into the same environment and set `PIPER_VOICE_PATH` to the local Piper ONNX voice file beside its matching JSON configuration. Restart the gateway. Without Piper, household replies have captions and can use an available English voice marked as on-device by the browser. The synthetic demo includes its own audio clips.
+
+## Deploy to Render
+
+`render.yaml` deploys one Docker web service. Next.js serves the app on Render's port and proxies `/api` to the gateway on loopback. Set `MONGODB_URI` in the Render dashboard to a MongoDB Atlas connection string. Atlas clusters, including the free tier, are replica sets and support the gateway's transactions. Allow Render's outbound addresses in the Atlas network access list.
 
 ## Use Modal
 
@@ -72,4 +83,4 @@ The optional [inference service](inference/README.md) runs speech recognition, l
 
 ## Milestone scope
 
-A turn consists of a short recording or typed message followed by a complete reply. Use one gateway process for active conversations. The [roadmap](PROJECT_PLAN.md) covers semantic retrieval evaluation, a hosted reminder worker, telephone calls, hosted deployment, and video. The local SQLite store and cookie configuration will need a production deployment and privacy review before enrolling real households.
+A turn consists of a short recording or typed message followed by a complete reply. Use one gateway process for active conversations. The [roadmap](PROJECT_PLAN.md) covers semantic retrieval evaluation, a hosted reminder worker, telephone calls, hosted deployment, and video. The MongoDB data handling and cookie configuration will need a production deployment and privacy review before enrolling real households.

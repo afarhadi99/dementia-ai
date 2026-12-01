@@ -1,19 +1,20 @@
-import tempfile
 import unittest
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from gateway.app import create_app
-from gateway.household_store import COOKIE_NAME, HouseholdStore
+from gateway.household_store import COOKIE_NAME
 from gateway.providers import DemoProvider
+from gateway.testing import temporary_store
 
 
 class PhoneEnrollmentTest(unittest.TestCase):
     def test_local_enrollment_requires_participant_confirmation_and_can_be_removed(self):
         path = "/api/household/phone"
-        with tempfile.TemporaryDirectory() as tmp, TestClient(
-            create_app(DemoProvider(), HouseholdStore(Path(tmp) / "test.db")),
+        store = temporary_store()
+        self.addCleanup(store.drop)
+        with TestClient(
+            create_app(DemoProvider(), store),
             headers={"X-Companion-Request": "1"},
         ) as client:
             self.assertEqual(client.get(path).status_code, 401)

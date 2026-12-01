@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import re
-import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import uuid4
@@ -13,11 +12,14 @@ import httpx
 from fastapi import APIRouter, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from .household_store import HouseholdStore, now
+from pymongo import ASCENDING, DESCENDING
+from pymongo.errors import PyMongoError
+
+from .household_store import Document, HouseholdStore, IndexSpec, Transaction, now
 from .medications import (
-    CURRENT_SCHEDULES,
     Occurrence,
     actionable,
+    current_schedules,
     currently_visible,
     delivery_actor,
     in_quiet_hours,
@@ -28,70 +30,27 @@ from .medications import (
 )
 from .phone_config import E164, PhoneConfig, signed_phone_form
 
-PHONE_DISPATCH_SCHEMA = """
-CREATE TABLE IF NOT EXISTS phone_dispatch_attempts (
-    id TEXT PRIMARY KEY,
-    household_id TEXT NOT NULL REFERENCES households(id),
-    schedule_id TEXT NOT NULL,
-    schedule_version INTEGER NOT NULL,
-    occurrence_id TEXT NOT NULL UNIQUE,
-    local_date TEXT NOT NULL,
-    local_time TEXT NOT NULL,
-    due_at INTEGER NOT NULL,
-    account_revision INTEGER NOT NULL,
-    sharing_revision INTEGER NOT NULL,
-    to_number TEXT NOT NULL,
-    from_number TEXT NOT NULL,
-    call_sid TEXT UNIQUE,
-    status TEXT NOT NULL,
-    voice_outcome TEXT,
-    sequence_number INTEGER NOT NULL DEFAULT -1,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    UNIQUE (schedule_id, local_date, local_time),
-    FOREIGN KEY (schedule_id, schedule_version) REFERENCES medication_schedule_versions(schedule_id, version)
-);
-CREATE INDEX IF NOT EXISTS phone_attempts_recent ON phone_dispatch_attempts(household_id, created_at);
-CREATE INDEX IF NOT EXISTS phone_attempts_capacity ON phone_dispatch_attempts(created_at, status);
-"""
+PHONE_DISPATCH_INDEXES: list[IndexSpec] = [
+    ("phone_dispatch_attempts", [("id", ASCENDING)], {"unique": True}),
+    ("phone_dispatch_attempts", [("occurrence_id", ASCENDING)], {"unique": True}),
+    ("phone_dispatch_attempts", [("call_sid", ASCENDING)],
+     {"unique": True, "partialFilterExpression": {"call_sid": {"$type": "string"}}}),
+    ("phone_dispatch_attempts", [("schedule_id", ASCENDING), ("local_date", ASCENDING), ("local_time", ASCENDING)],
+     {"unique": True}),
+    ("phone_dispatch_attempts", [("household_id", ASCENDING), ("created_at", ASCENDING)], {}),
+    ("phone_dispatch_attempts", [("created_at", ASCENDING), ("status", ASCENDING)], {}),
+]
 
 CALL_SID = re.compile(r"CA[0-9a-fA-F]{32}")
 SEQUENCE = re.compile(r"[0-9]{1,9}")
 PROGRESS = {"queued": 0, "initiated": 1, "ringing": 2, "in-progress": 3}
 TERMINAL = {"busy", "canceled", "completed", "failed", "no-answer"}
-ACTIVE_STATES = "'dispatching','submitted','uncertain','queued','initiated','ringing','in-progress'"
+ACTIVE_STATES = ["dispatching", "submitted", "uncertain", "queued", "initiated", "ringing", "in-progress"]
 VOICE_OUTCOMES = {"acknowledged", "declined", "opt_out", "unanswered", "no_input", "failed", "machine"}
 POLL_SECONDS = 10
 DAILY_SECONDS = 24 * 60 * 60
 
 logger = logging.getLogger(__name__)
-
-
-def migrate_phone_medication_actor(db: sqlite3.Connection) -> None:
-    """Extend the actor constraint inside the household schema transaction."""
-    definition = db.execute(
-        "SELECT sql FROM sqlite_schema WHERE type='table' AND name='medication_occurrence_events'"
-    ).fetchone()[0]
-    if "'phone'" in definition:
-        return
-    db.execute("ALTER TABLE medication_occurrence_events RENAME TO medication_occurrence_events_previous")
-    db.execute("""
-        CREATE TABLE medication_occurrence_events (
-            id INTEGER PRIMARY KEY,
-            occurrence_id TEXT NOT NULL REFERENCES medication_occurrences(id),
-            status TEXT NOT NULL,
-            recorded_at INTEGER NOT NULL,
-            actor_role TEXT NOT NULL CHECK (actor_role IN ('owner', 'device', 'phone', 'system')),
-            actor_id TEXT
-        )
-    """)
-    db.execute("""
-        INSERT INTO medication_occurrence_events (id, occurrence_id, status, recorded_at, actor_role, actor_id)
-        SELECT id, occurrence_id, status, recorded_at, actor_role, actor_id
-        FROM medication_occurrence_events_previous
-    """)
-    db.execute("DROP TABLE medication_occurrence_events_previous")
-    db.execute("CREATE INDEX medication_occurrence_events_order ON medication_occurrence_events(occurrence_id, id)")
 
 
 @dataclass(frozen=True)
@@ -100,44 +59,58 @@ class DispatchClaim:
     destination: str = field(repr=False)
 
 
-def recent_phone_calls(db: sqlite3.Connection, household_id: str) -> list[dict]:
-    rows = db.execute(
-        """SELECT coalesce(voice_outcome, status) AS status, created_at FROM phone_dispatch_attempts
-           WHERE household_id=? ORDER BY created_at DESC, rowid DESC LIMIT 10""",
-        (household_id,),
+def recent_phone_calls(db: Transaction, household_id: str) -> list[dict]:
+    rows = db.phone_dispatch_attempts.find(
+        {"household_id": household_id}, ["status", "voice_outcome", "created_at"],
+        sort=[("created_at", DESCENDING), ("_id", DESCENDING)], limit=10,
     )
-    return [dict(row) for row in rows]
+    return [{"status": row["voice_outcome"] if row["voice_outcome"] is not None else row["status"],
+             "created_at": row["created_at"]} for row in rows]
 
 
-def _account(db: sqlite3.Connection, household: str) -> sqlite3.Row | None:
-    return db.execute(
-        """SELECT p.*, h.timezone FROM phone_accounts p JOIN households h ON h.id=p.household_id
-           WHERE p.household_id=? AND p.verified=1 AND p.outbound=1 AND length(p.pin_hash)>0""",
-        (household,),
-    ).fetchone()
+ELIGIBLE_ACCOUNT = {"verified": True, "outbound": True, "pin_hash": {"$nin": [None, ""]}}
 
 
-def _phone_quiet(account: sqlite3.Row, timestamp: int) -> bool:
+def _with_timezone(db: Transaction, accounts: list[Document]) -> list[Document]:
+    """Stand-in for ``phone_accounts JOIN households``: each account gains its household's timezone."""
+    if not accounts:
+        return []
+    zones = {row["id"]: row["timezone"] for row in db.households.find(
+        {"id": {"$in": [account["household_id"] for account in accounts]}}, ["id", "timezone"],
+    )}
+    return [{**account, "timezone": zones[account["household_id"]]}
+            for account in accounts if account["household_id"] in zones]
+
+
+def _account(db: Transaction, household: str) -> Document | None:
+    account = db.phone_accounts.find_one({"household_id": household, **ELIGIBLE_ACCOUNT})
+    joined = _with_timezone(db, [account] if account else [])
+    return joined[0] if joined else None
+
+
+def _phone_quiet(account: Document, timestamp: int) -> bool:
     wall_time = datetime.fromtimestamp(timestamp, ZoneInfo(account["timezone"])).strftime("%H:%M")
     return in_quiet_hours(wall_time, account)
 
 
-def _attempt(db: sqlite3.Connection, attempt_id: str) -> sqlite3.Row | None:
-    return db.execute("SELECT * FROM phone_dispatch_attempts WHERE id=?", (attempt_id,)).fetchone()
+def _attempt(db: Transaction, attempt_id: str) -> Document | None:
+    return db.phone_dispatch_attempts.find_one({"id": attempt_id})
 
 
-def _slot_record(db: sqlite3.Connection, item: Occurrence) -> sqlite3.Row | None:
-    return db.execute(
-        "SELECT id,status FROM medication_occurrences WHERE schedule_id=? AND local_date=? AND local_time=?",
-        logical_slot(item),
-    ).fetchone()
+def _slot_filter(item: Occurrence) -> Document:
+    schedule_id, local_date, local_time = logical_slot(item)
+    return {"schedule_id": schedule_id, "local_date": local_date, "local_time": local_time}
 
 
-def _owns_delivery(db: sqlite3.Connection, attempt: sqlite3.Row, record: sqlite3.Row) -> bool:
+def _slot_record(db: Transaction, item: Occurrence) -> Document | None:
+    return db.medication_occurrences.find_one(_slot_filter(item), ["id", "status"])
+
+
+def _owns_delivery(db: Transaction, attempt: Document, record: Document) -> bool:
     if record["id"] != attempt["occurrence_id"] or record["status"] != "delivered":
         return False
     actor = delivery_actor(db, record["id"])
-    return actor is not None and tuple(actor) == ("phone", attempt["id"])
+    return actor is not None and (actor["actor_role"], actor["actor_id"]) == ("phone", attempt["id"])
 
 
 def _current_slot(db, store, attempt, config, timestamp) -> Occurrence | None:
@@ -168,51 +141,40 @@ def _current_slot(db, store, attempt, config, timestamp) -> Occurrence | None:
 def _claim(store: HouseholdStore, config: PhoneConfig) -> DispatchClaim | None:
     timestamp = now()
     with store.transaction(write=True) as db:
-        daily = db.execute(
-            "SELECT count(*) FROM phone_dispatch_attempts WHERE created_at>?", (timestamp - DAILY_SECONDS,),
-        ).fetchone()[0]
+        daily = db.phone_dispatch_attempts.count_documents({"created_at": {"$gt": timestamp - DAILY_SECONDS}})
         # A provider may queue an accepted call beyond the reminder window. An
         # ambiguous or accepted attempt occupies its permit until a terminal event.
-        active = db.execute(
-            f"SELECT household_id FROM phone_dispatch_attempts WHERE status IN ({ACTIVE_STATES})"
-        ).fetchall()
+        active = list(db.phone_dispatch_attempts.find({"status": {"$in": ACTIVE_STATES}}, ["household_id"]))
         if daily >= config.max_calls_per_day or len(active) >= config.max_active_calls:
             return None
-        busy = {row[0] for row in active}
+        busy = {row["household_id"] for row in active}
         eligible = []
-        for account in db.execute(
-            """SELECT p.*, h.timezone FROM phone_accounts p JOIN households h ON h.id=p.household_id
-               WHERE p.verified=1 AND p.outbound=1 AND length(p.pin_hash)>0"""
-        ):
+        for account in _with_timezone(db, list(db.phone_accounts.find(ELIGIBLE_ACCOUNT))):
             household, number = account["household_id"], account["number"]
             if household in busy or number not in config.allowed_numbers or not E164.fullmatch(number):
                 continue
             grant = store.latest_consent(db, household)
             if not grant or not grant["enabled"] or _phone_quiet(account, timestamp):
                 continue
-            for schedule in db.execute(CURRENT_SCHEDULES, (household,)):
+            for schedule in current_schedules(db, household):
                 for item in currently_visible(schedule, timestamp):
                     if not actionable(item, schedule, timestamp) or _slot_record(db, item) is not None:
                         continue
-                    attempted = db.execute(
-                        "SELECT 1 FROM phone_dispatch_attempts WHERE schedule_id=? AND local_date=? AND local_time=?",
-                        logical_slot(item),
-                    ).fetchone()
+                    attempted = db.phone_dispatch_attempts.find_one(_slot_filter(item), ["id"])
                     if attempted is None:
                         eligible.append((item, account, grant["id"]))
         if not eligible:
             return None
         item, account, sharing_revision = min(eligible, key=lambda entry: (entry[0].due_at, entry[0].id))
         attempt_id = uuid4().hex
-        db.execute(
-            """INSERT INTO phone_dispatch_attempts (
-                   id, household_id, schedule_id, schedule_version, occurrence_id, local_date, local_time,
-                   due_at, account_revision, sharing_revision, to_number, from_number, status, created_at, updated_at
-               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'dispatching',?,?)""",
-            (attempt_id, account["household_id"], item.schedule_id, item.schedule_version, item.id,
-             item.local_date, item.local_time, item.due_at, account["revision"], sharing_revision,
-             account["number"], config.number, timestamp, timestamp),
-        )
+        db.phone_dispatch_attempts.insert_one({
+            "id": attempt_id, "household_id": account["household_id"], "schedule_id": item.schedule_id,
+            "schedule_version": item.schedule_version, "occurrence_id": item.id, "local_date": item.local_date,
+            "local_time": item.local_time, "due_at": item.due_at, "account_revision": account["revision"],
+            "sharing_revision": sharing_revision, "to_number": account["number"], "from_number": config.number,
+            "call_sid": None, "status": "dispatching", "voice_outcome": None, "sequence_number": -1,
+            "created_at": timestamp, "updated_at": timestamp,
+        })
         return DispatchClaim(attempt_id, account["number"])
 
 
@@ -225,7 +187,9 @@ def _validate_dispatch(store: HouseholdStore, config: PhoneConfig, claim: Dispat
         item = _current_slot(db, store, attempt, config, timestamp)
         if item is not None and _slot_record(db, item) is None:
             return True
-        db.execute("UPDATE phone_dispatch_attempts SET status='suppressed', updated_at=? WHERE id=?", (timestamp, claim.id))
+        db.phone_dispatch_attempts.update_one(
+            {"id": claim.id}, {"$set": {"status": "suppressed", "updated_at": timestamp}},
+        )
         return False
 
 
@@ -234,10 +198,12 @@ def _bind_sid(db, attempt, call_sid: str, timestamp: int) -> bool:
         return False
     if attempt["call_sid"] is not None:
         return attempt["call_sid"] == call_sid
-    owner = db.execute("SELECT id FROM phone_dispatch_attempts WHERE call_sid=?", (call_sid,)).fetchone()
+    owner = db.phone_dispatch_attempts.find_one({"call_sid": call_sid}, ["id"])
     if owner is not None:
         return False
-    db.execute("UPDATE phone_dispatch_attempts SET call_sid=?, updated_at=? WHERE id=?", (call_sid, timestamp, attempt["id"]))
+    db.phone_dispatch_attempts.update_one(
+        {"id": attempt["id"]}, {"$set": {"call_sid": call_sid, "updated_at": timestamp}},
+    )
     return True
 
 
@@ -251,7 +217,7 @@ def _finish_submission(store, config, claim, status: str, call_sid: str | None) 
             status = "uncertain"
         if attempt["call_sid"] is not None:
             status = "submitted"
-        db.execute("UPDATE phone_dispatch_attempts SET status=?, updated_at=? WHERE id=?", (status, timestamp, claim.id))
+        db.phone_dispatch_attempts.update_one({"id": claim.id}, {"$set": {"status": status, "updated_at": timestamp}})
         if status == "rejected":
             item = _current_slot(db, store, attempt, config, timestamp)
             if item is not None:
@@ -308,12 +274,12 @@ async def run_phone_dispatch(store: HouseholdStore, config: PhoneConfig) -> None
         while True:
             try:
                 await dispatch_phone_once(store, config, client)
-            except sqlite3.Error as error:
+            except PyMongoError as error:
                 logger.warning("Telephone dispatch paused for a database error (%s)", type(error).__name__)
             await asyncio.sleep(POLL_SECONDS)
 
 
-def _voice_attempt(db, attempt_id: str, call_sid: str) -> sqlite3.Row | None:
+def _voice_attempt(db, attempt_id: str, call_sid: str) -> Document | None:
     if not CALL_SID.fullmatch(call_sid):
         return None
     attempt = _attempt(db, attempt_id)
@@ -327,9 +293,9 @@ def _voice_attempt(db, attempt_id: str, call_sid: str) -> sqlite3.Row | None:
 
 
 def authorize_outgoing(
-    db: sqlite3.Connection, store: HouseholdStore, attempt_id: str, call_sid: str,
+    db: Transaction, store: HouseholdStore, attempt_id: str, call_sid: str,
     to_number: str, from_number: str, *, config: PhoneConfig,
-) -> sqlite3.Row | None:
+) -> Document | None:
     """Bind the signed outgoing callback and check live grants before any prompt."""
     timestamp = now()
     attempt = _voice_attempt(db, attempt_id, call_sid)
@@ -347,7 +313,7 @@ def authorize_outgoing(
 
 
 def deliver_phone_reminder(
-    db: sqlite3.Connection, store: HouseholdStore, attempt_id: str, call_sid: str, *, config: PhoneConfig,
+    db: Transaction, store: HouseholdStore, attempt_id: str, call_sid: str, *, config: PhoneConfig,
 ) -> str | None:
     """Claim the shared medication record after the voice flow verifies the PIN."""
     timestamp = now()
@@ -371,7 +337,7 @@ def _settle_slot(db, attempt, item, status, timestamp):
 
 
 def record_phone_outcome(
-    db: sqlite3.Connection, store: HouseholdStore, attempt_id: str, call_sid: str, outcome: str,
+    db: Transaction, store: HouseholdStore, attempt_id: str, call_sid: str, outcome: str,
     *, config: PhoneConfig,
 ) -> bool:
     """Store voice outcomes without attributing an unverified answer to the participant."""
@@ -394,8 +360,8 @@ def record_phone_outcome(
         _settle_slot(db, attempt, item, outcome, timestamp)
     elif outcome in {"machine", "no_input", "unanswered", "failed", "opt_out"}:
         _settle_slot(db, attempt, item, "failed" if outcome == "failed" else "unanswered", timestamp)
-    db.execute(
-        "UPDATE phone_dispatch_attempts SET voice_outcome=?, updated_at=? WHERE id=?", (outcome, timestamp, attempt_id),
+    db.phone_dispatch_attempts.update_one(
+        {"id": attempt_id}, {"$set": {"voice_outcome": outcome, "updated_at": timestamp}},
     )
     return True
 
@@ -417,9 +383,9 @@ def _apply_callback(store: HouseholdStore, config: PhoneConfig, attempt_id: str,
             or not _bind_sid(db, attempt, call_sid, timestamp)
         ):
             return
-        db.execute(
-            "UPDATE phone_dispatch_attempts SET status=?, sequence_number=?, updated_at=? WHERE id=?",
-            (status, int(sequence), timestamp, attempt_id),
+        db.phone_dispatch_attempts.update_one(
+            {"id": attempt_id},
+            {"$set": {"status": status, "sequence_number": int(sequence), "updated_at": timestamp}},
         )
         if status in TERMINAL:
             item = _current_slot(db, store, attempt, config, timestamp)

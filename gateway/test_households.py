@@ -1,8 +1,6 @@
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import FastAPI, Request
@@ -16,6 +14,7 @@ from gateway.households import (
     HouseholdStore,
     create_household_router,
 )
+from gateway.testing import reopened, temporary_store
 
 PREFIX = "/api/household"
 MUTATION = {"X-Companion-Request": "1"}
@@ -47,8 +46,8 @@ def photo_bytes() -> bytes:
 
 class HouseholdApiTest(unittest.TestCase):
     def setUp(self):
-        root = self.enterContext(tempfile.TemporaryDirectory())
-        self.store = HouseholdStore(Path(root) / "private" / "households.sqlite3")
+        self.store = temporary_store()
+        self.addCleanup(self.store.drop)
         self.app = api(self.store)
 
     def client(self, app: FastAPI | None = None, **kwargs) -> TestClient:
@@ -86,7 +85,7 @@ class HouseholdApiTest(unittest.TestCase):
         self.assertEqual(second["profile"]["setup_mode"], "assisted")
         self.assertNotEqual(first["household_id"], second["household_id"])
         self.assertEqual(helper.patch(f"{PREFIX}/profile", json={"timezone": "America/Los_Angeles"}).status_code, 200)
-        restarted = self.client(api(HouseholdStore(self.store.path)))
+        restarted = self.client(api(reopened(self.store)))
         login = restarted.post(f"{PREFIX}/login", json={"email": "HELPER@example.test", "password": PASSWORD})
         self.assertEqual(login.status_code, 200, login.text)
         self.assertEqual(login.json()["profile"], {
@@ -211,10 +210,10 @@ class HouseholdApiTest(unittest.TestCase):
         self.assertEqual(owner.post(f"{PREFIX}/login", json={**changes, "password": PASSWORD}).status_code, 401)
         self.assertEqual(owner.post(f"{PREFIX}/login", json=changes).status_code, 200)
         with self.store.transaction() as db:
-            record = db.execute("SELECT password_hash, recovery_hash FROM accounts").fetchone()
+            record = db.accounts.find_one({}, ["password_hash", "recovery_hash"])
             self.assertTrue(record["password_hash"].startswith("$argon2id$"))
             self.assertIsNone(record["recovery_hash"])
-            tokens = {row[0] for row in db.execute("SELECT token_hash FROM account_sessions")}
+            tokens = {row["token_hash"] for row in db.account_sessions.find({}, ["token_hash"])}
             self.assertIn(token_hash(owner.cookies.get(COOKIE_NAME)), tokens)
             self.assertNotIn(owner.cookies.get(COOKIE_NAME), tokens)
 

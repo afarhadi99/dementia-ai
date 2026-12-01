@@ -3,8 +3,6 @@ import os
 import unittest
 from dataclasses import replace
 from datetime import datetime
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
@@ -14,7 +12,7 @@ from fastapi.testclient import TestClient
 from twilio.request_validator import RequestValidator
 
 from gateway.app import create_app
-from gateway.household_store import PASSWORD_HASHER, HouseholdStore
+from gateway.household_store import PASSWORD_HASHER
 from gateway.phone_config import PhoneConfig
 from gateway.phone_dispatch import (
     authorize_outgoing,
@@ -24,6 +22,7 @@ from gateway.phone_dispatch import (
     record_phone_outcome,
 )
 from gateway.providers import DemoProvider
+from gateway.testing import reopened, temporary_store
 
 MEDICATIONS = "/api/household/medications"
 RECIPIENT = "+12025550100"
@@ -35,9 +34,8 @@ APPROVED = "Exact approved test reminder.  Check your written plan."
 
 class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        folder = self.enterContext(TemporaryDirectory())
-        self.database = Path(folder) / "household.sqlite"
-        self.store = HouseholdStore(self.database)
+        self.store = temporary_store()
+        self.addCleanup(self.store.drop)
         self.config = PhoneConfig(
             "AC" + "a" * 32, "test secret only", SERVICE, "https://callback.example.test",
             True, frozenset({RECIPIENT, RECIPIENT_TWO}), 8, 2,
@@ -65,9 +63,11 @@ class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
         response.raise_for_status()
         household = response.json()["household_id"]
         with self.store.transaction(write=True) as db:
-            db.execute("""INSERT INTO phone_accounts (
-                household_id, number, pin_hash, verified, outbound, revision, requested_calls, updated_at, quiet_start, quiet_end
-            ) VALUES (?,?, 'fixture pin hash',?,?,1,1,?,'22:00','07:00')""", (household, number, verified, outbound, self.clock))
+            db.phone_accounts.insert_one({
+                "household_id": household, "number": number, "pin_hash": "fixture pin hash", "verified": verified,
+                "outbound": outbound, "revision": 1, "requested_calls": True, "updated_at": self.clock,
+                "quiet_start": "22:00", "quiet_end": "07:00",
+            })
         return household
 
     def schedule_at(self, time, **changes):
@@ -84,8 +84,7 @@ class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
 
     def attempt(self):
         with self.store.transaction() as db:
-            row = db.execute("SELECT * FROM phone_dispatch_attempts ORDER BY rowid LIMIT 1").fetchone()
-            return dict(row) if row else None
+            return db.phone_dispatch_attempts.find_one(sort=[("_id", 1)])
 
     def today(self):
         response = self.client.get(f"{MEDICATIONS}/today")
@@ -115,16 +114,20 @@ class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await dispatch_phone_once(self.store, replace(self.config, outbound_enabled=False), transport), 0)
             self.assertEqual(await dispatch_phone_once(self.store, replace(self.config, allowed_numbers=frozenset()), transport), 0)
             with self.store.transaction(write=True) as db:
-                db.execute("UPDATE phone_accounts SET verified=0, revision=revision+1")
+                db.phone_accounts.update_many({}, {"$set": {"verified": False}, "$inc": {"revision": 1}})
             self.assertEqual(await dispatch_phone_once(self.store, self.config, transport), 0)
             with self.store.transaction(write=True) as db:
-                db.execute("UPDATE phone_accounts SET verified=1, outbound=0, revision=revision+1")
+                db.phone_accounts.update_many({}, {"$set": {"verified": True, "outbound": False}, "$inc": {"revision": 1}})
             self.assertEqual(await dispatch_phone_once(self.store, self.config, transport), 0)
             with self.store.transaction(write=True) as db:
-                db.execute("UPDATE phone_accounts SET outbound=1, quiet_start='08:00', quiet_end='12:00', revision=revision+1")
+                db.phone_accounts.update_many(
+                    {}, {"$set": {"outbound": True, "quiet_start": "08:00", "quiet_end": "12:00"}, "$inc": {"revision": 1}},
+                )
             self.assertEqual(await dispatch_phone_once(self.store, self.config, transport), 0)
             with self.store.transaction(write=True) as db:
-                db.execute("UPDATE phone_accounts SET quiet_start='22:00', quiet_end='07:00', revision=revision+1")
+                db.phone_accounts.update_many(
+                    {}, {"$set": {"quiet_start": "22:00", "quiet_end": "07:00"}, "$inc": {"revision": 1}},
+                )
             self.edit(quiet_start="08:00", quiet_end="12:00")
             self.assertEqual(await dispatch_phone_once(self.store, self.config, transport), 0)
         self.assertIsNone(self.attempt())
@@ -147,7 +150,7 @@ class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
             pending = asyncio.create_task(dispatch_phone_once(self.store, config, transport))
             try:
                 await asyncio.wait_for(began.wait(), timeout=5)
-                self.assertEqual(await dispatch_phone_once(HouseholdStore(self.database), config, transport), 0)
+                self.assertEqual(await dispatch_phone_once(reopened(self.store), config, transport), 0)
             finally:
                 release.set()
             self.assertEqual(await asyncio.wait_for(pending, timeout=5), 1)
@@ -181,7 +184,7 @@ class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await dispatch_phone_once(self.store, self.config, transport), 1)
             old = self.attempt()
             self.assertEqual(old["status"], "uncertain")
-            restarted = HouseholdStore(self.database)
+            restarted = reopened(self.store)
             self.assertEqual(await dispatch_phone_once(restarted, self.config, transport), 0)
             self.edit(wording="Approved replacement wording.")
             self.assertEqual(self.callback(old, "completed", 3).status_code, 204)
@@ -203,8 +206,9 @@ class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.attempt()["sequence_number"], 3)
         self.assertEqual(self.today()["status"], "unanswered")
         with self.store.transaction() as db:
-            events = db.execute("SELECT status,actor_role,actor_id FROM medication_occurrence_events").fetchall()
-            self.assertEqual([tuple(event) for event in events], [("unanswered", "phone", attempt["id"])])
+            events = db.medication_occurrence_events.find({}, ["status", "actor_role", "actor_id"], sort=[("_id", 1)])
+            self.assertEqual([(event["status"], event["actor_role"], event["actor_id"]) for event in events],
+                             [("unanswered", "phone", attempt["id"])])
             self.assertEqual(recent_phone_calls(db, self.household), [{"status": "no-answer", "created_at": self.clock}])
 
     async def test_signed_voice_callback_can_bind_before_api_response_and_claim_shared_record(self):
@@ -239,9 +243,9 @@ class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await dispatch_phone_once(self.store, self.config, transport), 1)
         attempt = self.attempt()
         with self.store.transaction(write=True) as db:
-            db.execute("UPDATE phone_accounts SET quiet_start='08:00', quiet_end='10:00' WHERE household_id=?", (self.household,))
+            db.phone_accounts.update_one({"household_id": self.household}, {"$set": {"quiet_start": "08:00", "quiet_end": "10:00"}})
             self.assertIsNone(authorize_outgoing(db, self.store, attempt["id"], SID, RECIPIENT, SERVICE, config=self.config))
-            db.execute("UPDATE phone_accounts SET quiet_start='22:00', quiet_end='07:00' WHERE household_id=?", (self.household,))
+            db.phone_accounts.update_one({"household_id": self.household}, {"$set": {"quiet_start": "22:00", "quiet_end": "07:00"}})
         self.client.put("/api/household/consent", json={"consent": False}).raise_for_status()
         self.client.put("/api/household/consent", json={"consent": True}).raise_for_status()
         with self.store.transaction(write=True) as db:
@@ -253,7 +257,7 @@ class PhoneDispatchTest(unittest.IsolatedAsyncioTestCase):
     async def test_mocked_call_speaks_approved_text_only_after_signed_acceptance_and_pin(self):
         pin = "320614"
         with self.store.transaction(write=True) as db:
-            db.execute("UPDATE phone_accounts SET pin_hash=? WHERE household_id=?", (PASSWORD_HASHER.hash(pin), self.household))
+            db.phone_accounts.update_one({"household_id": self.household}, {"$set": {"pin_hash": PASSWORD_HASHER.hash(pin)}})
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(201, json={"sid": SID}))) as transport:
             self.assertEqual(await dispatch_phone_once(self.store, self.config, transport), 1)
         attempt = self.attempt()

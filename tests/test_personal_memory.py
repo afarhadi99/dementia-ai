@@ -1,20 +1,17 @@
 import base64
 import os
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from gateway.app import create_app
-from gateway.household_store import COOKIE_NAME, HouseholdStore
+from gateway.household_store import COOKIE_NAME
 from gateway.personal_memory import find_notes
 from gateway.providers import DemoProvider
+from gateway.testing import reopened, temporary_store
 
 MEMORY = "/api/household/memory"
 PASSWORD = "Synthetic test password 123"
@@ -34,9 +31,7 @@ class PersonalMemoryRetrievalTest(unittest.TestCase):
             ("gold", "I collect gold coins"),
             ("silver", "I collect silver coins"),
         ]
-        with closing(sqlite3.connect(":memory:")) as db:
-            db.row_factory = sqlite3.Row
-            notes = [db.execute("SELECT ? AS id, ? AS content", fixture).fetchone() for fixture in fixtures]
+        notes = [{"id": note_id, "content": content} for note_id, content in fixtures]
 
         cases = [
             ("What do I grow in my garden?", {"garden"}),
@@ -58,12 +53,13 @@ class PersonalMemoryRetrievalTest(unittest.TestCase):
 
 class PersonalMemoryIntegrationTest(unittest.TestCase):
     def setUp(self):
-        folder = self.enterContext(TemporaryDirectory())
-        self.db = Path(folder) / "household.db"
+        self.store = temporary_store()
+        self.addCleanup(self.store.drop)
         self.enterContext(patch.dict(os.environ, {"DEMO_ASR_PATH": "", "PIPER_VOICE_PATH": ""}))
 
     def client(self):
-        application = create_app(DemoProvider(), HouseholdStore(self.db))
+        # Each client gets a fresh store object on the same database, standing in for a gateway start.
+        application = create_app(DemoProvider(), reopened(self.store))
         return TestClient(
             application,
             base_url="https://testserver",
@@ -183,17 +179,16 @@ class PersonalMemoryIntegrationTest(unittest.TestCase):
             self.assertEqual(self.review(restarted), {"enabled": True, "notes": [note]})
             self.assertIn("indigo", self.reply(restarted, self.start(restarted), COLOR_QUESTION))
 
-    def test_existing_household_upgrades_with_memory_off(self):
+    def test_household_without_memory_records_starts_with_memory_off(self):
         with self.client() as client:
             email = self.register(client)
             client.post(
                 "/api/household/family", json={"name": "Rosa", "relationship": "sister"}
             ).raise_for_status()
-        # Re-create the previous schema in this test's temporary database.
-        with closing(sqlite3.connect(self.db)) as db, db:
-            db.execute("DROP TABLE personal_memories")
-            db.execute("DROP TABLE memory_settings")
-            db.execute("PRAGMA user_version=1")
+        # A household created before personal memory existed has no memory documents at all.
+        with self.store.transaction(write=True) as db:
+            db.personal_memories.delete_many({})
+            db.memory_settings.delete_many({})
         with self.client() as upgraded:
             upgraded.post(
                 "/api/household/login", json={"email": email, "password": PASSWORD}
@@ -247,6 +242,24 @@ class PersonalMemoryIntegrationTest(unittest.TestCase):
             self.assertIn("forgotten", self.reply(client, session, "Forget that.").lower())
             self.assertEqual(self.review(client)["notes"], [])
             self.assertNotIn("sienna", self.reply(client, self.start(client), COLOR_QUESTION))
+
+    def test_correction_cannot_take_over_another_notes_topic(self):
+        with self.client() as client:
+            self.register(client)
+            self.set_memory(client, True)
+            self.save_color(client)
+            self.reply(client, self.start(client), "Remember that I grow basil.")
+            basil = next(note for note in self.review(client)["notes"] if "basil" in note["content"])
+            clash = client.patch(
+                f"{MEMORY}/{basil['id']}",
+                json={"content": "My favorite color is saffron", "version": basil["version"]},
+            )
+            self.assertEqual(clash.status_code, 409, clash.text)
+            self.assertIn("Another note", clash.text)
+            self.assertEqual(
+                sorted(note["content"] for note in self.review(client)["notes"]),
+                ["I grow basil", "my favorite color is indigo"],
+            )
 
     def test_household_notes_and_private_session_ids_are_isolated(self):
         with self.client() as client:

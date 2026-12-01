@@ -14,6 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from bson.binary import Binary
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 from starlette.requests import ClientDisconnect
@@ -25,13 +26,12 @@ from .household_store import (
     MAX_FAMILY_ENTRIES,
     HouseholdIdentity,
     HouseholdStore,
-    default_household_path,
     now,
     require_available,
 )
 
 __all__ = [
-    "HouseholdIdentity", "HouseholdStore", "check_mutation", "create_household_router", "default_household_path",
+    "HouseholdIdentity", "HouseholdStore", "check_mutation", "create_household_router",
 ]
 
 MAX_JSON_BYTES = 32 * 1024
@@ -251,11 +251,12 @@ def create_household_router(store: HouseholdStore) -> APIRouter:
     def update_profile(request: Request, body: ProfileUpdate) -> dict:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, *EDIT_ROLES)
-            db.execute(
-                """UPDATE households SET preferred_name = coalesce(?, preferred_name), timezone = coalesce(?, timezone),
-                   form_of_address = coalesce(?, form_of_address) WHERE id = ?""",
-                (body.preferred_name, body.timezone, body.form_of_address, identity.household_id),
-            )
+            changes = {name: value for name, value in (
+                ("preferred_name", body.preferred_name), ("timezone", body.timezone),
+                ("form_of_address", body.form_of_address),
+            ) if value is not None}
+            if changes:
+                db.households.update_one({"id": identity.household_id}, {"$set": changes})
             return store.state(db, identity)
 
     @router.put("/consent")
@@ -270,32 +271,32 @@ def create_household_router(store: HouseholdStore) -> APIRouter:
     def add_family(request: Request, body: NewFamilyEntry) -> dict:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, *EDIT_ROLES)
-            count = db.execute("SELECT COUNT(*) FROM family_entries WHERE household_id = ?", (identity.household_id,)).fetchone()[0]
+            count = db.family_entries.count_documents({"household_id": identity.household_id})
             require_available(count, MAX_FAMILY_ENTRIES, "Remove a family entry before adding another.")
             entry_id = uuid4().hex
-            db.execute(
-                "INSERT INTO family_entries (id, household_id, name, relationship, caption) VALUES (?, ?, ?, ?, ?)",
-                (entry_id, identity.household_id, body.name, body.relationship, body.caption),
-            )
+            db.family_entries.insert_one({
+                "id": entry_id, "household_id": identity.household_id, "name": body.name,
+                "relationship": body.relationship, "caption": body.caption, "photo": None, "photo_version": None,
+            })
             return store.family_entry(db, identity.household_id, entry_id)
 
     @router.patch("/family/{entry_id}")
     def update_family(request: Request, entry_id: str, body: FamilyUpdate) -> dict:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, *EDIT_ROLES)
-            db.execute(
-                """UPDATE family_entries SET name = coalesce(?, name), relationship = coalesce(?, relationship),
-                   caption = coalesce(?, caption) WHERE id = ? AND household_id = ?""",
-                (body.name, body.relationship, body.caption, entry_id, identity.household_id),
-            )
+            changes = {name: value for name, value in (
+                ("name", body.name), ("relationship", body.relationship), ("caption", body.caption),
+            ) if value is not None}
+            if changes:
+                db.family_entries.update_one({"id": entry_id, "household_id": identity.household_id}, {"$set": changes})
             return store.family_entry(db, identity.household_id, entry_id)
 
     @router.delete("/family/{entry_id}", status_code=204)
     def delete_family(request: Request, entry_id: str) -> Response:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, *EDIT_ROLES)
-            deleted = db.execute("DELETE FROM family_entries WHERE id = ? AND household_id = ?", (entry_id, identity.household_id))
-            if not deleted.rowcount:
+            deleted = db.family_entries.delete_one({"id": entry_id, "household_id": identity.household_id})
+            if not deleted.deleted_count:
                 raise HTTPException(404, "That family entry isn’t available.")
         return Response(status_code=204)
 
@@ -309,8 +310,10 @@ def create_household_router(store: HouseholdStore) -> APIRouter:
         def save_photo(photo: bytes) -> dict:
             with store.transaction(write=True) as db:
                 identity = store.authorize(db, request, *EDIT_ROLES)
-                db.execute("UPDATE family_entries SET photo = ?, photo_version = ? WHERE id = ? AND household_id = ?",
-                           (photo, uuid4().hex, entry_id, identity.household_id))
+                db.family_entries.update_one(
+                    {"id": entry_id, "household_id": identity.household_id},
+                    {"$set": {"photo": Binary(photo), "photo_version": uuid4().hex}},
+                )
                 return store.family_entry(db, identity.household_id, entry_id)
 
         await run_in_threadpool(authorize_upload)
@@ -325,19 +328,20 @@ def create_household_router(store: HouseholdStore) -> APIRouter:
             identity = store.authorize(db, request)
             if identity.role == "device" and not store.sharing_enabled(db, identity.household_id):
                 raise unavailable
-            row = db.execute("SELECT photo FROM family_entries WHERE id = ? AND household_id = ?",
-                             (entry_id, identity.household_id)).fetchone()
-            if row is None or row["photo"] is None:
+            row = db.family_entries.find_one({"id": entry_id, "household_id": identity.household_id}, ["photo"])
+            if row is None or row.get("photo") is None:
                 raise unavailable
-            return Response(row["photo"], media_type="image/jpeg", headers={"Cross-Origin-Resource-Policy": "same-origin"})
+            return Response(bytes(row["photo"]), media_type="image/jpeg", headers={"Cross-Origin-Resource-Policy": "same-origin"})
 
     @router.delete("/family/{entry_id}/photo", status_code=204)
     def remove_photo(request: Request, entry_id: str) -> Response:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, *EDIT_ROLES)
-            updated = db.execute("UPDATE family_entries SET photo = NULL, photo_version = NULL WHERE id = ? AND household_id = ?",
-                                 (entry_id, identity.household_id))
-            if not updated.rowcount:
+            updated = db.family_entries.update_one(
+                {"id": entry_id, "household_id": identity.household_id},
+                {"$set": {"photo": None, "photo_version": None}},
+            )
+            if not updated.matched_count:
                 raise HTTPException(404, "That photo isn’t available.")
         return Response(status_code=204)
 
@@ -356,8 +360,8 @@ def create_household_router(store: HouseholdStore) -> APIRouter:
     def revoke_device(request: Request, device_id: str) -> Response:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, *EDIT_ROLES)
-            deleted = db.execute("DELETE FROM devices WHERE id = ? AND household_id = ?", (device_id, identity.household_id))
-            if not deleted.rowcount:
+            deleted = db.devices.delete_one({"id": device_id, "household_id": identity.household_id})
+            if not deleted.deleted_count:
                 raise HTTPException(404, "That device isn’t available.")
         return Response(status_code=204)
 
@@ -375,9 +379,10 @@ def create_household_router(store: HouseholdStore) -> APIRouter:
     def revoke_invitation(request: Request, invitation_id: str) -> Response:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, "owner")
-            deleted = db.execute("DELETE FROM codes WHERE id = ? AND household_id = ? AND kind = 'invitation'",
-                                 (invitation_id, identity.household_id))
-            if not deleted.rowcount:
+            deleted = db.codes.delete_one(
+                {"id": invitation_id, "household_id": identity.household_id, "kind": "invitation"},
+            )
+            if not deleted.deleted_count:
                 raise HTTPException(404, "That invitation isn’t available.")
         return Response(status_code=204)
 
@@ -385,16 +390,17 @@ def create_household_router(store: HouseholdStore) -> APIRouter:
     def revoke_caregiver(request: Request, account_id: str) -> Response:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, "owner")
-            updated = db.execute(
-                """UPDATE memberships SET revoked_at = ? WHERE account_id = ? AND household_id = ?
-                   AND role = 'caregiver' AND revoked_at IS NULL""", (now(), account_id, identity.household_id)
+            updated = db.memberships.update_one(
+                {"account_id": account_id, "household_id": identity.household_id, "role": "caregiver",
+                 "revoked_at": None},
+                {"$set": {"revoked_at": now()}},
             )
-            if not updated.rowcount:
+            if not updated.matched_count:
                 raise HTTPException(404, "That caregiver isn’t available.")
-            db.execute("DELETE FROM account_sessions WHERE account_id = ?", (account_id,))
-            db.execute("UPDATE accounts SET recovery_hash = NULL, recovery_expires_at = NULL WHERE id = ?", (account_id,))
-            db.execute("DELETE FROM codes WHERE household_id = ? AND issued_by = ?", (identity.household_id, account_id))
-            db.execute("DELETE FROM devices WHERE household_id = ? AND issued_by = ?", (identity.household_id, account_id))
+            db.account_sessions.delete_many({"account_id": account_id})
+            db.accounts.update_one({"id": account_id}, {"$set": {"recovery_hash": None, "recovery_expires_at": None}})
+            db.codes.delete_many({"household_id": identity.household_id, "issued_by": account_id})
+            db.devices.delete_many({"household_id": identity.household_id, "issued_by": account_id})
         return Response(status_code=204)
 
     @router.post("/recovery/code", status_code=201)

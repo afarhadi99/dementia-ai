@@ -6,16 +6,24 @@ import hmac
 import json
 import re
 import secrets
-import sqlite3
 from dataclasses import dataclass, field
 from functools import partial
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from pymongo import ASCENDING
 from starlette.concurrency import run_in_threadpool
 from twilio.twiml.voice_response import Gather, VoiceResponse
 
 from .conversation import MAX_TEXT_LENGTH, ConversationError
-from .household_store import DUMMY_PASSWORD_HASH, HouseholdIdentity, HouseholdStore, now
+from .household_store import (
+    DUMMY_PASSWORD_HASH,
+    Document,
+    HouseholdIdentity,
+    HouseholdStore,
+    IndexSpec,
+    Transaction,
+    now,
+)
 from .personal_memory import TurnMemory
 from .phone_config import PhoneConfig, signed_phone_form, verify_phone_pin
 from .phone_dispatch import (
@@ -25,33 +33,14 @@ from .phone_dispatch import (
 )
 from .profile_voice import ProfileVoiceProvider, VoicePerson, VoiceProfile
 
-PHONE_VOICE_SCHEMA = """
-CREATE TABLE IF NOT EXISTS phone_voice_calls (
-    call_sid TEXT PRIMARY KEY,
-    binding TEXT NOT NULL,
-    caller_key TEXT NOT NULL,
-    direction TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound-api')),
-    household_id TEXT REFERENCES households(id),
-    attempt_id TEXT,
-    phone_revision INTEGER,
-    sharing_revision INTEGER,
-    stage TEXT NOT NULL,
-    nonce TEXT UNIQUE,
-    pin_tries INTEGER NOT NULL DEFAULT 0,
-    silent_turns INTEGER NOT NULL DEFAULT 0,
-    turns INTEGER NOT NULL DEFAULT 0,
-    session_id TEXT,
-    expires_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS phone_voice_calls_expiry ON phone_voice_calls(expires_at);
-CREATE TABLE IF NOT EXISTS phone_pin_failures (
-    id INTEGER PRIMARY KEY,
-    caller_key TEXT NOT NULL,
-    occurred_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS phone_pin_failures_lookup ON phone_pin_failures(caller_key, occurred_at);
-CREATE INDEX IF NOT EXISTS phone_pin_failures_expiry ON phone_pin_failures(occurred_at);
-"""
+PHONE_VOICE_INDEXES: list[IndexSpec] = [
+    ("phone_voice_calls", [("call_sid", ASCENDING)], {"unique": True}),
+    ("phone_voice_calls", [("nonce", ASCENDING)],
+     {"unique": True, "partialFilterExpression": {"nonce": {"$type": "string"}}}),
+    ("phone_voice_calls", [("expires_at", ASCENDING)], {}),
+    ("phone_pin_failures", [("caller_key", ASCENDING), ("occurred_at", ASCENDING)], {}),
+    ("phone_pin_failures", [("occurred_at", ASCENDING)], {}),
+]
 
 CALL_SECONDS = 12 * 60
 PIN_WINDOW_SECONDS = 15 * 60
@@ -114,7 +103,7 @@ class CallForm:
 @dataclass(frozen=True)
 class VoiceStep:
     response: VoiceResponse | None = None
-    row: sqlite3.Row | None = None
+    row: Document | None = None
     ended_session: str | None = None
 
 
@@ -150,33 +139,32 @@ def menu(config: PhoneConfig, nonce: str, message: str, *, digits: int, speech: 
     return response
 
 
-def next_stage(db: sqlite3.Connection, row: sqlite3.Row, stage: str) -> str:
+def next_stage(db: Transaction, row: Document, stage: str) -> str:
     nonce = secrets.token_urlsafe(24)
-    db.execute("UPDATE phone_voice_calls SET stage = ?, nonce = ? WHERE call_sid = ?", (stage, nonce, row["call_sid"]))
+    db.phone_voice_calls.update_one({"call_sid": row["call_sid"]}, {"$set": {"stage": stage, "nonce": nonce}})
     return nonce
 
 
-def done(db: sqlite3.Connection, row: sqlite3.Row, message: str | None = None) -> VoiceStep:
-    db.execute("UPDATE phone_voice_calls SET stage = 'done', nonce = NULL, session_id = NULL WHERE call_sid = ?",
-               (row["call_sid"],))
+def done(db: Transaction, row: Document, message: str | None = None) -> VoiceStep:
+    db.phone_voice_calls.update_one(
+        {"call_sid": row["call_sid"]}, {"$set": {"stage": "done", "nonce": None, "session_id": None}},
+    )
     return VoiceStep(response=hangup(message), ended_session=row["session_id"])
 
 
-def pin_limited(db: sqlite3.Connection, caller_key: str, timestamp: int) -> bool:
-    count = db.execute(
-        "SELECT COUNT(*) FROM phone_pin_failures WHERE caller_key = ? AND occurred_at > ?",
-        (caller_key, timestamp - PIN_WINDOW_SECONDS),
-    ).fetchone()[0]
+def pin_limited(db: Transaction, caller_key: str, timestamp: int) -> bool:
+    count = db.phone_pin_failures.count_documents(
+        {"caller_key": caller_key, "occurred_at": {"$gt": timestamp - PIN_WINDOW_SECONDS}},
+    )
     return count >= MAX_PHONE_PIN_FAILURES
 
 
-def enrollment(db: sqlite3.Connection, row: sqlite3.Row) -> sqlite3.Row | None:
-    return db.execute("SELECT * FROM phone_accounts WHERE household_id = ? AND revision = ?",
-                      (row["household_id"], row["phone_revision"])).fetchone()
+def enrollment(db: Transaction, row: Document) -> Document | None:
+    return db.phone_accounts.find_one({"household_id": row["household_id"], "revision": row["phone_revision"]})
 
 
-def call_record(db: sqlite3.Connection, sid: str) -> sqlite3.Row | None:
-    return db.execute("SELECT * FROM phone_voice_calls WHERE call_sid = ?", (sid,)).fetchone()
+def call_record(db: Transaction, sid: str) -> Document | None:
+    return db.phone_voice_calls.find_one({"call_sid": sid})
 
 
 def start_call(store: HouseholdStore, config: PhoneConfig, incoming: CallForm,
@@ -190,8 +178,8 @@ def start_call(store: HouseholdStore, config: PhoneConfig, incoming: CallForm,
     timestamp = now()
     binding = incoming.binding(config)
     with store.transaction(write=True) as db:
-        db.execute("DELETE FROM phone_pin_failures WHERE occurred_at <= ?", (timestamp - PIN_WINDOW_SECONDS,))
-        db.execute("DELETE FROM phone_voice_calls WHERE expires_at <= ?", (timestamp,))
+        db.phone_pin_failures.delete_many({"occurred_at": {"$lte": timestamp - PIN_WINDOW_SECONDS}})
+        db.phone_voice_calls.delete_many({"expires_at": {"$lte": timestamp}})
         previous = call_record(db, incoming.sid)
         stage = "offer" if is_outbound else "inbound_pin"
         if previous is not None:
@@ -210,49 +198,49 @@ def start_call(store: HouseholdStore, config: PhoneConfig, incoming: CallForm,
                     return hangup()
                 household_id, revision = target["household_id"], target["account_revision"]
             else:
-                target = db.execute("SELECT household_id, revision FROM phone_accounts WHERE number = ?",
-                                    (incoming.origin,)).fetchone()
+                target = db.phone_accounts.find_one({"number": incoming.origin}, ["household_id", "revision"])
                 household_id, revision = (target["household_id"], target["revision"]) if target else (None, None)
             nonce = secrets.token_urlsafe(24)
-            db.execute(
-                """INSERT INTO phone_voice_calls (call_sid, binding, caller_key, direction, household_id, attempt_id,
-                   phone_revision, stage, nonce, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (incoming.sid, binding, incoming.caller_key(config), incoming.direction, household_id, attempt_id,
-                 revision, stage, nonce, timestamp + CALL_SECONDS),
-            )
+            db.phone_voice_calls.insert_one({
+                "call_sid": incoming.sid, "binding": binding, "caller_key": incoming.caller_key(config),
+                "direction": incoming.direction, "household_id": household_id, "attempt_id": attempt_id,
+                "phone_revision": revision, "sharing_revision": None, "stage": stage, "nonce": nonce,
+                "pin_tries": 0, "silent_turns": 0, "turns": 0, "session_id": None,
+                "expires_at": timestamp + CALL_SECONDS,
+            })
     if is_outbound:
         return menu(config, nonce, f"{HELLO} {CALL_MENU}", digits=1, speech=True)
     return menu(config, nonce, f"{HELLO} {PIN_PROMPT}", digits=6)
 
 
-def set_opt_out(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig, row: sqlite3.Row) -> VoiceStep:
+def set_opt_out(db: Transaction, store: HouseholdStore, config: PhoneConfig, row: Document) -> VoiceStep:
     current = enrollment(db, row)
     if current is None or not current["verified"]:
         return done(db, row, UNAVAILABLE)
     if row["attempt_id"]:
         record_phone_outcome(db, store, row["attempt_id"], row["call_sid"], "opt_out", config=config)
-    db.execute(
-        """UPDATE phone_accounts SET outbound = 0, requested_calls = 0, revision = revision + 1, updated_at = ?
-           WHERE household_id = ? AND revision = ? AND (outbound = 1 OR requested_calls = 1)""",
-        (now(), row["household_id"], row["phone_revision"]),
+    db.phone_accounts.update_one(
+        {"household_id": row["household_id"], "revision": row["phone_revision"],
+         "$or": [{"outbound": True}, {"requested_calls": True}]},
+        {"$set": {"outbound": False, "requested_calls": False, "updated_at": now()}, "$inc": {"revision": 1}},
     )
     return done(db, row, "Scheduled calls are now off. Goodbye.")
 
 
-def start_conversation(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig,
-                       row: sqlite3.Row, *, prefix: str = "") -> VoiceStep:
+def start_conversation(db: Transaction, store: HouseholdStore, config: PhoneConfig,
+                       row: Document, *, prefix: str = "") -> VoiceStep:
     current = enrollment(db, row)
     consent = store.latest_consent(db, row["household_id"])
     if current is None or not current["verified"] or not consent or not consent["enabled"]:
         return done(db, row, f"{prefix} Shared conversation is unavailable. Goodbye.".strip())
-    db.execute("UPDATE phone_voice_calls SET sharing_revision = ? WHERE call_sid = ?", (consent["id"], row["call_sid"]))
+    db.phone_voice_calls.update_one({"call_sid": row["call_sid"]}, {"$set": {"sharing_revision": consent["id"]}})
     nonce = next_stage(db, row, "conversation")
     message = f"{prefix} What would you like to talk about? You can say goodbye to end this call.".strip()
     return VoiceStep(response=menu(config, nonce, message, digits=1, speech=True))
 
 
-def pin_step(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig,
-             row: sqlite3.Row, incoming: CallForm) -> VoiceStep:
+def pin_step(db: Transaction, store: HouseholdStore, config: PhoneConfig,
+             row: Document, incoming: CallForm) -> VoiceStep:
     outbound = row["stage"] == "outbound_pin"
     if not incoming.digits:
         if outbound:
@@ -269,8 +257,8 @@ def pin_step(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig,
     valid = SIX_DIGITS.fullmatch(incoming.digits) is not None and verify_phone_pin(incoming.digits, digest)
     if current is None or not valid:
         tries = row["pin_tries"] + 1
-        db.execute("INSERT INTO phone_pin_failures(caller_key, occurred_at) VALUES (?, ?)", (row["caller_key"], timestamp))
-        db.execute("UPDATE phone_voice_calls SET pin_tries = ? WHERE call_sid = ?", (tries, row["call_sid"]))
+        db.phone_pin_failures.insert_one({"caller_key": row["caller_key"], "occurred_at": timestamp})
+        db.phone_voice_calls.update_one({"call_sid": row["call_sid"]}, {"$set": {"pin_tries": tries}})
         if tries >= MAX_CALL_PIN_TRIES or pin_limited(db, row["caller_key"], timestamp):
             if outbound:
                 record_phone_outcome(db, store, row["attempt_id"], row["call_sid"], "failed", config=config)
@@ -278,7 +266,7 @@ def pin_step(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig,
         nonce = next_stage(db, row, row["stage"])
         return VoiceStep(response=menu(config, nonce, f"That didn’t work. {PIN_PROMPT}", digits=6))
 
-    db.execute("DELETE FROM phone_pin_failures WHERE caller_key = ?", (row["caller_key"],))
+    db.phone_pin_failures.delete_many({"caller_key": row["caller_key"]})
     if outbound:
         wording = deliver_phone_reminder(db, store, row["attempt_id"], row["call_sid"], config=config)
         if wording is None:
@@ -290,11 +278,11 @@ def pin_step(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig,
         return VoiceStep(response=menu(config, nonce, ACK_MENU, digits=1, speech=True, before_menu=wording))
 
     if not current["verified"]:
-        db.execute(
-            """UPDATE phone_accounts SET verified = 1, revision = revision + 1, updated_at = ?
-               WHERE household_id = ? AND revision = ?""", (timestamp, row["household_id"], row["phone_revision"]),
+        db.phone_accounts.update_one(
+            {"household_id": row["household_id"], "revision": row["phone_revision"]},
+            {"$set": {"verified": True, "updated_at": timestamp}, "$inc": {"revision": 1}},
         )
-        db.execute("UPDATE phone_voice_calls SET phone_revision = phone_revision + 1 WHERE call_sid = ?", (row["call_sid"],))
+        db.phone_voice_calls.update_one({"call_sid": row["call_sid"]}, {"$inc": {"phone_revision": 1}})
         row = call_record(db, row["call_sid"])
     if current["requested_calls"] and not current["outbound"]:
         nonce = next_stage(db, row, "consent")
@@ -302,26 +290,26 @@ def pin_step(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig,
     return start_conversation(db, store, config, row, prefix="This phone has been verified.")
 
 
-def consent_step(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig,
-                 row: sqlite3.Row, incoming: CallForm) -> VoiceStep:
+def consent_step(db: Transaction, store: HouseholdStore, config: PhoneConfig,
+                 row: Document, incoming: CallForm) -> VoiceStep:
     current = enrollment(db, row)
     if current is None or not current["verified"] or not current["requested_calls"]:
         return done(db, row, UNAVAILABLE)
     if incoming.digits not in {"1", "2"}:
         return done(db, row, "Scheduled calls are still off. Goodbye.")
     allow = incoming.digits == "1"
-    db.execute(
-        """UPDATE phone_accounts SET outbound = ?, requested_calls = 0, revision = revision + 1, updated_at = ?
-           WHERE household_id = ? AND revision = ?""", (allow, now(), row["household_id"], row["phone_revision"]),
+    db.phone_accounts.update_one(
+        {"household_id": row["household_id"], "revision": row["phone_revision"]},
+        {"$set": {"outbound": allow, "requested_calls": False, "updated_at": now()}, "$inc": {"revision": 1}},
     )
-    db.execute("UPDATE phone_voice_calls SET phone_revision = phone_revision + 1 WHERE call_sid = ?", (row["call_sid"],))
+    db.phone_voice_calls.update_one({"call_sid": row["call_sid"]}, {"$inc": {"phone_revision": 1}})
     row = call_record(db, row["call_sid"])
     prefix = "Scheduled calls are now allowed." if allow else "Scheduled calls are off."
     return start_conversation(db, store, config, row, prefix=prefix)
 
 
-def outbound_step(db: sqlite3.Connection, store: HouseholdStore, config: PhoneConfig,
-                   row: sqlite3.Row, incoming: CallForm) -> VoiceStep:
+def outbound_step(db: Transaction, store: HouseholdStore, config: PhoneConfig,
+                   row: Document, incoming: CallForm) -> VoiceStep:
     if incoming.opted_out():
         return set_opt_out(db, store, config, row)
     attempt = row["attempt_id"]
@@ -338,7 +326,7 @@ def outbound_step(db: sqlite3.Connection, store: HouseholdStore, config: PhoneCo
     return done(db, row, "Goodbye.")
 
 
-def phone_participant(db: sqlite3.Connection, store: HouseholdStore, call_sid: str, binding: str) -> HouseholdIdentity:
+def phone_participant(db: Transaction, store: HouseholdStore, call_sid: str, binding: str) -> HouseholdIdentity:
     row = call_record(db, call_sid)
     if (row is None or row["expires_at"] <= now() or row["binding"] != binding or row["stage"] != "processing"
             or row["direction"] != "inbound"):
@@ -354,7 +342,7 @@ def phone_participant(db: sqlite3.Connection, store: HouseholdStore, call_sid: s
 def process_step(store: HouseholdStore, config: PhoneConfig, incoming: CallForm, nonce: str) -> VoiceStep:
     binding = incoming.binding(config)
     with store.transaction(write=True) as db:
-        row = db.execute("SELECT * FROM phone_voice_calls WHERE nonce = ? AND call_sid = ?", (nonce, incoming.sid)).fetchone()
+        row = db.phone_voice_calls.find_one({"nonce": nonce, "call_sid": incoming.sid})
         if row is None or row["binding"] != binding:
             # Consumed webhook retries must not repeat a private response or change state.
             return VoiceStep(response=hangup())
@@ -370,7 +358,7 @@ def process_step(store: HouseholdStore, config: PhoneConfig, incoming: CallForm,
         if stage != "conversation":
             return done(db, row, UNAVAILABLE)
 
-        db.execute("UPDATE phone_voice_calls SET stage = 'processing', nonce = NULL WHERE call_sid = ?", (incoming.sid,))
+        db.phone_voice_calls.update_one({"call_sid": incoming.sid}, {"$set": {"stage": "processing", "nonce": None}})
         try:
             phone_participant(db, store, incoming.sid, binding)
         except HTTPException:
@@ -382,13 +370,13 @@ def process_step(store: HouseholdStore, config: PhoneConfig, incoming: CallForm,
         if not incoming.speech or len(incoming.speech) > MAX_TEXT_LENGTH:
             if row["silent_turns"] >= 2:
                 return done(db, row, "We can talk another time. Goodbye.")
-            db.execute("UPDATE phone_voice_calls SET silent_turns = silent_turns + 1 WHERE call_sid = ?", (incoming.sid,))
+            db.phone_voice_calls.update_one({"call_sid": incoming.sid}, {"$inc": {"silent_turns": 1}})
             following = next_stage(db, row, "conversation")
             return VoiceStep(response=menu(config, following, "Take your time. I’m here when you’re ready.", digits=1, speech=True))
         return VoiceStep(row=call_record(db, incoming.sid))
 
 
-def resolved_profile(db: sqlite3.Connection, store: HouseholdStore, identity: HouseholdIdentity) -> tuple[str, VoiceProfile]:
+def resolved_profile(db: Transaction, store: HouseholdStore, identity: HouseholdIdentity) -> tuple[str, VoiceProfile]:
     profile = store.shared_conversation_record(db, identity.household_id)
     if profile is None:
         raise HTTPException(403, "Shared conversation is unavailable.")
@@ -416,8 +404,9 @@ def finalize_turn(store: HouseholdStore, config: PhoneConfig, authorize, sid: st
         if memory:
             memory.check(db)
         row = call_record(db, sid)
-        db.execute("UPDATE phone_voice_calls SET session_id = ?, turns = turns + 1, silent_turns = 0 WHERE call_sid = ?",
-                   (session_id, sid))
+        db.phone_voice_calls.update_one(
+            {"call_sid": sid}, {"$set": {"session_id": session_id, "silent_turns": 0}, "$inc": {"turns": 1}},
+        )
         nonce = next_stage(db, row, "conversation")
         return menu(config, nonce, INVALID_XML.sub("", reply), digits=1, speech=True)
 
@@ -430,7 +419,7 @@ def close_turn(store: HouseholdStore, sid: str) -> None:
 
 
 async def talk(request: Request, store: HouseholdStore, config: PhoneConfig,
-               incoming: CallForm, row: sqlite3.Row) -> VoiceResponse:
+               incoming: CallForm, row: Document) -> VoiceResponse:
     conversations = request.app.state.conversations
     authorize = partial(phone_participant, store=store, call_sid=incoming.sid, binding=row["binding"])
     session_id = row["session_id"]

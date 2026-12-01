@@ -1,6 +1,4 @@
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -9,8 +7,8 @@ from fastapi.testclient import TestClient
 from twilio.request_validator import RequestValidator
 
 from gateway.app import create_app
-from gateway.household_store import HouseholdStore
 from gateway.phone_config import PhoneConfig
+from gateway.testing import temporary_store
 
 CSRF = {"X-Companion-Request": "1"}
 ACCOUNT = "AC" + "a" * 32
@@ -24,8 +22,8 @@ PIN = "480263"
 
 class PhoneVoiceTest(unittest.TestCase):
     def setUp(self):
-        folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.store = HouseholdStore(Path(folder) / "households.sqlite3")
+        self.store = temporary_store()
+        self.addCleanup(self.store.drop)
         with patch.object(PhoneConfig, "from_environment", return_value=None):
             self.app = create_app(household_store=self.store)
             self.client = self.enterContext(TestClient(self.app))
@@ -182,7 +180,7 @@ class PhoneVoiceTest(unittest.TestCase):
         self.assertIn("That didn", self.post(path, signed_attempt).text)
         self.assert_generic_hangup(self.post(path, signed_attempt))
         with self.store.transaction() as db:
-            failures = db.execute("SELECT COUNT(*) FROM phone_pin_failures").fetchone()[0]
+            failures = db.phone_pin_failures.count_documents({})
             self.assertEqual(failures, 2)
 
     def test_pin_throttles_across_calls_and_sharing_rechecks_after_proof(self):
@@ -203,7 +201,7 @@ class PhoneVoiceTest(unittest.TestCase):
         self.assertFalse(self.status()["verified"])
 
         with self.store.transaction(write=True) as db:
-            db.execute("DELETE FROM phone_pin_failures")
+            db.phone_pin_failures.delete_many({})
         fourth = self.inbound(4)
         proof = self.post_pin(self.post("/api/phone/incoming", fourth), fourth)
         self.assertEqual(self.client.put("/api/household/consent", json={"consent": False}, headers=CSRF).status_code, 200)
@@ -221,7 +219,7 @@ class PhoneVoiceTest(unittest.TestCase):
             answer = await active_turn(*args, **kwargs)
             self.assertIn("Maya", answer.reply)
             with self.store.transaction(write=True) as db:
-                owner = db.execute("SELECT account_id FROM memberships WHERE household_id = ?", (self.household_id,)).fetchone()
+                owner = db.memberships.find_one({"household_id": self.household_id}, ["account_id"])
                 self.store.record_consent(db, self.household_id, owner["account_id"], False)
             return answer
 
@@ -267,7 +265,7 @@ class PhoneVoiceTest(unittest.TestCase):
         self.post(self.action_path(consent_menu), {**proof_call, "Digits": "1"})
         self.assertTrue(self.status()["outbound"])
         with self.store.transaction() as db:
-            revision = db.execute("SELECT revision FROM phone_accounts WHERE household_id = ?", (self.household_id,)).fetchone()[0]
+            revision = db.phone_accounts.find_one({"household_id": self.household_id}, ["revision"])["revision"]
         attempt = {"household_id": self.household_id, "account_revision": revision}
         with (
             patch("gateway.phone_voice.authorize_outgoing", return_value=attempt),

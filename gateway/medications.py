@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -19,8 +18,9 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pymongo import ASCENDING
 
-from .household_store import now, require_available
+from .household_store import Document, Transaction, now, require_available
 from .households import (
     HouseholdIdentity,
     HouseholdRoute,
@@ -124,28 +124,72 @@ class Occurrence:
                 "status": status, "actionable": actionable}
 
 
-CURRENT_SCHEDULES = """
-    SELECT s.id, s.timezone, v.* FROM medication_schedules AS s JOIN medication_schedule_versions AS v
-        ON v.schedule_id = s.id AND v.version = s.current_version
-    WHERE s.household_id = ? AND s.cancelled_at IS NULL
-"""
-RECORDED_OCCURRENCES = """
-    SELECT o.*, s.timezone, v.name, v.wording FROM medication_occurrences AS o
-    JOIN medication_schedules AS s ON s.id = o.schedule_id
-    JOIN medication_schedule_versions AS v ON v.schedule_id = o.schedule_id AND v.version = o.schedule_version
-    WHERE s.household_id = ?
-"""
+def _versions(db: Transaction, revisions: set[tuple[str, int]]) -> dict[tuple[str, int], Document]:
+    if not revisions:
+        return {}
+    rows = db.medication_schedule_versions.find(
+        {"$or": [{"schedule_id": schedule_id, "version": version} for schedule_id, version in sorted(revisions)]},
+    )
+    return {(row["schedule_id"], row["version"]): row for row in rows}
 
 
-def household_details(db: sqlite3.Connection, identity: HouseholdIdentity) -> sqlite3.Row:
-    return db.execute("SELECT timezone, setup_mode FROM households WHERE id = ?", (identity.household_id,)).fetchone()
+def current_schedules(db: Transaction, household_id: str, schedule_id: str | None = None) -> list[Document]:
+    """Non-cancelled schedules merged with their current version, in creation order.
+
+    Each row has the version fields plus the schedule ``id`` and ``timezone``.
+    """
+    query: Document = {"household_id": household_id, "cancelled_at": None}
+    if schedule_id is not None:
+        query["id"] = schedule_id
+    schedules = list(db.medication_schedules.find(
+        query, ["id", "timezone", "current_version"], sort=[("_id", ASCENDING)],
+    ))
+    versions = _versions(db, {(row["id"], row["current_version"]) for row in schedules})
+    return [
+        {**versions[revision], "id": row["id"], "timezone": row["timezone"]}
+        for row in schedules if (revision := (row["id"], row["current_version"])) in versions
+    ]
+
+
+def recorded_occurrences(db: Transaction, household_id: str, query: Document | None = None) -> list[Document]:
+    """Occurrences of the household's schedules, cancelled ones included, with the wording they were recorded under.
+
+    Each row has the occurrence fields plus the schedule ``timezone`` and the recorded version's ``name`` and
+    ``wording``. ``query`` further filters ``medication_occurrences``.
+    """
+    timezones = {row["id"]: row["timezone"] for row in db.medication_schedules.find(
+        {"household_id": household_id}, ["id", "timezone"],
+    )}
+    if not timezones:
+        return []
+    scope: Document = {"schedule_id": {"$in": list(timezones)}}
+    rows = list(db.medication_occurrences.find(
+        {"$and": [scope, query]} if query else scope, sort=[("_id", ASCENDING)],
+    ))
+    versions = _versions(db, {(row["schedule_id"], row["schedule_version"]) for row in rows})
+    result = []
+    for row in rows:
+        version = versions.get((row["schedule_id"], row["schedule_version"]))
+        if version is not None:
+            result.append({**row, "timezone": timezones[row["schedule_id"]], "name": version["name"],
+                           "wording": version["wording"]})
+    return result
+
+
+def recorded_occurrence(db: Transaction, household_id: str, occurrence_id: str) -> Document | None:
+    rows = recorded_occurrences(db, household_id, {"id": occurrence_id})
+    return rows[0] if rows else None
+
+
+def household_details(db: Transaction, identity: HouseholdIdentity) -> Document:
+    return db.households.find_one({"id": identity.household_id}, ["timezone", "setup_mode"])
 
 
 def participant_allowed(identity: HouseholdIdentity, setup_mode: str, sharing: bool) -> bool:
     return sharing and (identity.role == "device" or (identity.role == "owner" and setup_mode == "self"))
 
 
-def require_participant(store: HouseholdStore, db: sqlite3.Connection, request: Request) -> HouseholdIdentity:
+def require_participant(store: HouseholdStore, db: Transaction, request: Request) -> HouseholdIdentity:
     identity = store.authorize(db, request)
     household = household_details(db, identity)
     if not participant_allowed(identity, household["setup_mode"], store.sharing_enabled(db, identity.household_id)):
@@ -153,11 +197,12 @@ def require_participant(store: HouseholdStore, db: sqlite3.Connection, request: 
     return identity
 
 
-def select_schedule(db: sqlite3.Connection, household_id: str, schedule_id: str) -> sqlite3.Row | None:
-    return db.execute(CURRENT_SCHEDULES + " AND s.id = ?", (household_id, schedule_id)).fetchone()
+def select_schedule(db: Transaction, household_id: str, schedule_id: str) -> Document | None:
+    rows = current_schedules(db, household_id, schedule_id)
+    return rows[0] if rows else None
 
 
-def require_schedule(db: sqlite3.Connection, identity: HouseholdIdentity, schedule_id: str, version: int) -> sqlite3.Row:
+def require_schedule(db: Transaction, identity: HouseholdIdentity, schedule_id: str, version: int) -> Document:
     current = select_schedule(db, identity.household_id, schedule_id)
     if current is None:
         raise HTTPException(404, "That schedule isn’t available.")
@@ -166,7 +211,7 @@ def require_schedule(db: sqlite3.Connection, identity: HouseholdIdentity, schedu
     return current
 
 
-def schedule_response(row: sqlite3.Row) -> dict:
+def schedule_response(row: Document) -> dict:
     return {
         "id": row["id"], "version": row["version"], "name": row["name"], "wording": row["wording"],
         "times": json.loads(row["times_json"]), "timezone": row["timezone"], "start_date": row["start_date"],
@@ -175,20 +220,19 @@ def schedule_response(row: sqlite3.Row) -> dict:
     }
 
 
-def record_revision(db: sqlite3.Connection, schedule_id: str, version: int, body: ScheduleInput,
+def record_revision(db: Transaction, schedule_id: str, version: int, body: ScheduleInput,
                     actor: HouseholdIdentity, timestamp: int) -> None:
-    db.execute(
-        """INSERT INTO medication_schedule_versions (
-               schedule_id, version, name, wording, times_json, start_date, end_date, paused, quiet_start, quiet_end,
-               authored_at, authored_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (schedule_id, version, body.name, body.wording, json.dumps(sorted(body.times)), body.start_date.isoformat(),
-         body.end_date.isoformat() if body.end_date is not None else None, body.paused, body.quiet_start,
-         body.quiet_end, timestamp, actor.account_id),
-    )
-    db.execute("UPDATE medication_schedules SET current_version = ? WHERE id = ?", (version, schedule_id))
+    db.medication_schedule_versions.insert_one({
+        "schedule_id": schedule_id, "version": version, "name": body.name, "wording": body.wording,
+        "times_json": json.dumps(sorted(body.times)), "start_date": body.start_date.isoformat(),
+        "end_date": body.end_date.isoformat() if body.end_date is not None else None, "paused": bool(body.paused),
+        "quiet_start": body.quiet_start, "quiet_end": body.quiet_end, "authored_at": timestamp,
+        "authored_by": actor.account_id,
+    })
+    db.medication_schedules.update_one({"id": schedule_id}, {"$set": {"current_version": version}})
 
 
-def in_quiet_hours(wall_time: str, schedule: sqlite3.Row) -> bool:
+def in_quiet_hours(wall_time: str, schedule: Document) -> bool:
     start, end = schedule["quiet_start"], schedule["quiet_end"]
     if start is None:
         return False
@@ -202,7 +246,7 @@ def wall_clock_timestamp(day: date, wall_time: str, zone: ZoneInfo) -> int | Non
     return timestamp if datetime.fromtimestamp(timestamp, zone).replace(tzinfo=None) == local else None
 
 
-def planned_for_day(schedule: sqlite3.Row, day: date, zone: ZoneInfo) -> Iterator[Occurrence]:
+def planned_for_day(schedule: Document, day: date, zone: ZoneInfo) -> Iterator[Occurrence]:
     if schedule["paused"]:
         return
     local_date = day.isoformat()
@@ -218,7 +262,7 @@ def planned_for_day(schedule: sqlite3.Row, day: date, zone: ZoneInfo) -> Iterato
                          in_quiet_hours(wall_time, schedule))
 
 
-def currently_visible(schedule: sqlite3.Row, timestamp: int) -> Iterator[Occurrence]:
+def currently_visible(schedule: Document, timestamp: int) -> Iterator[Occurrence]:
     zone = ZoneInfo(schedule["timezone"])
     today = datetime.fromtimestamp(timestamp, zone).date()
     yield from planned_for_day(schedule, today, zone)
@@ -227,7 +271,7 @@ def currently_visible(schedule: sqlite3.Row, timestamp: int) -> Iterator[Occurre
             yield item
 
 
-def from_record(row: sqlite3.Row) -> Occurrence:
+def from_record(row: Document) -> Occurrence:
     return Occurrence(row["id"], row["schedule_id"], row["schedule_version"], row["local_date"], row["local_time"],
                       row["due_at"], row["timezone"], row["name"], row["wording"], row["status"] == "quiet")
 
@@ -240,7 +284,7 @@ def delivery_window_open(item: Occurrence, timestamp: int) -> bool:
     return item.due_at <= timestamp < item.due_at + DELIVERY_WINDOW_SECONDS
 
 
-def status_for(item: Occurrence, schedule: sqlite3.Row, timestamp: int) -> str:
+def status_for(item: Occurrence, schedule: Document, timestamp: int) -> str:
     if item.scheduled_quiet:
         return "quiet"
     if timestamp < item.due_at:
@@ -251,43 +295,44 @@ def status_for(item: Occurrence, schedule: sqlite3.Row, timestamp: int) -> str:
     return "quiet" if in_quiet_hours(wall_time, schedule) else "due"
 
 
-def actionable(item: Occurrence, schedule: sqlite3.Row | None, timestamp: int) -> bool:
+def actionable(item: Occurrence, schedule: Document | None, timestamp: int) -> bool:
     return (
         schedule is not None and not schedule["paused"] and schedule["version"] == item.schedule_version
         and status_for(item, schedule, timestamp) == "due"
     )
 
 
-def save_event(db: sqlite3.Connection, occurrence_id: str, status: str, timestamp: int,
+def save_event(db: Transaction, occurrence_id: str, status: str, timestamp: int,
                actor: tuple[str, str | None] = ("system", None)) -> None:
-    db.execute("UPDATE medication_occurrences SET status = ? WHERE id = ?", (status, occurrence_id))
-    db.execute(
-        """INSERT INTO medication_occurrence_events (occurrence_id, status, recorded_at, actor_role, actor_id)
-           VALUES (?, ?, ?, ?, ?)""", (occurrence_id, status, timestamp, *actor),
-    )
+    actor_role, actor_id = actor
+    db.medication_occurrences.update_one({"id": occurrence_id}, {"$set": {"status": status}})
+    db.medication_occurrence_events.insert_one({
+        "occurrence_id": occurrence_id, "status": status, "recorded_at": timestamp, "actor_role": actor_role,
+        "actor_id": actor_id,
+    })
 
 
-def record_occurrence(db: sqlite3.Connection, item: Occurrence, status: str, timestamp: int,
+def record_occurrence(db: Transaction, item: Occurrence, status: str, timestamp: int,
                       actor: tuple[str, str | None] = ("system", None)) -> None:
-    db.execute(
-        """INSERT INTO medication_occurrences (id, schedule_id, schedule_version, local_date, local_time, due_at, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (item.id, item.schedule_id, item.schedule_version, item.local_date, item.local_time, item.due_at, status),
-    )
+    db.medication_occurrences.insert_one({
+        "id": item.id, "schedule_id": item.schedule_id, "schedule_version": item.schedule_version,
+        "local_date": item.local_date, "local_time": item.local_time, "due_at": item.due_at, "status": status,
+    })
     save_event(db, item.id, status, timestamp, actor)
 
 
-def expire_deliveries(db: sqlite3.Connection, household_id: str, timestamp: int) -> None:
-    pending = db.execute(
-        """SELECT o.id FROM medication_occurrences AS o JOIN medication_schedules AS s ON s.id = o.schedule_id
-           WHERE s.household_id = ? AND o.status = 'delivered' AND o.due_at <= ?""",
-        (household_id, timestamp - DELIVERY_WINDOW_SECONDS),
-    ).fetchall()
+def expire_deliveries(db: Transaction, household_id: str, timestamp: int) -> None:
+    schedule_ids = [row["id"] for row in db.medication_schedules.find({"household_id": household_id}, ["id"])]
+    pending = list(db.medication_occurrences.find(
+        {"schedule_id": {"$in": schedule_ids}, "status": "delivered",
+         "due_at": {"$lte": timestamp - DELIVERY_WINDOW_SECONDS}},
+        ["id"], sort=[("_id", ASCENDING)],
+    ))
     for row in pending:
         save_event(db, row["id"], "unanswered", timestamp)
 
 
-def reconcile_schedule(db: sqlite3.Connection, schedule: sqlite3.Row, timestamp: int) -> None:
+def reconcile_schedule(db: Transaction, schedule: Document, timestamp: int) -> None:
     """Record closed slots in a bounded lookback without creating past deliveries."""
     if schedule["paused"]:
         return
@@ -296,17 +341,15 @@ def reconcile_schedule(db: sqlite3.Connection, schedule: sqlite3.Row, timestamp:
     start = max(today - timedelta(days=RECONCILIATION_PREVIOUS_DAYS), date.fromisoformat(schedule["start_date"]),
                 datetime.fromtimestamp(schedule["authored_at"], zone).date())
     end = min(today, date.fromisoformat(schedule["end_date"])) if schedule["end_date"] else today
-    revision = (schedule["id"], schedule["version"])
-    checkpoint = db.execute(
-        "SELECT closed_through FROM medication_revision_checkpoints WHERE schedule_id = ? AND schedule_version = ?", revision,
-    ).fetchone()
+    revision = {"schedule_id": schedule["id"], "schedule_version": schedule["version"]}
+    checkpoint = db.medication_revision_checkpoints.find_one(revision, ["closed_through"])
     if checkpoint:
         start = max(start, date.fromisoformat(checkpoint["closed_through"]) + timedelta(days=1))
     if start > end:
         return
-    existing = {(row["local_date"], row["local_time"]) for row in db.execute(
-        "SELECT local_date, local_time FROM medication_occurrences WHERE schedule_id = ? AND local_date BETWEEN ? AND ?",
-        (schedule["id"], start.isoformat(), end.isoformat()),
+    existing = {(row["local_date"], row["local_time"]) for row in db.medication_occurrences.find(
+        {"schedule_id": schedule["id"], "local_date": {"$gte": start.isoformat(), "$lte": end.isoformat()}},
+        ["local_date", "local_time"],
     )}
     last_closed = None
     preceding_days_closed = True
@@ -324,22 +367,20 @@ def reconcile_schedule(db: sqlite3.Connection, schedule: sqlite3.Row, timestamp:
         if preceding_days_closed:
             last_closed = day
     if last_closed is not None:
-        db.execute(
-            """INSERT INTO medication_revision_checkpoints (schedule_id, schedule_version, closed_through) VALUES (?, ?, ?)
-               ON CONFLICT(schedule_id, schedule_version) DO UPDATE SET closed_through = excluded.closed_through""",
-            (*revision, last_closed.isoformat()),
+        db.medication_revision_checkpoints.update_one(
+            revision, {"$set": {"closed_through": last_closed.isoformat()}}, upsert=True,
         )
 
 
-def today_occurrences(db: sqlite3.Connection, household_id: str, timestamp: int, participant: bool) -> list[dict]:
+def today_occurrences(db: Transaction, household_id: str, timestamp: int, participant: bool) -> list[dict]:
     expire_deliveries(db, household_id, timestamp)
-    schedules = {row["id"]: row for row in db.execute(CURRENT_SCHEDULES, (household_id,))}
+    schedules = {row["id"]: row for row in current_schedules(db, household_id)}
     for schedule in schedules.values():
         reconcile_schedule(db, schedule, timestamp)
     utc_day = datetime.fromtimestamp(timestamp, UTC).date()
-    recorded = db.execute(RECORDED_OCCURRENCES + " AND o.local_date BETWEEN ? AND ?", (
-        household_id, (utc_day - timedelta(days=1)).isoformat(), (utc_day + timedelta(days=1)).isoformat(),
-    ))
+    recorded = recorded_occurrences(db, household_id, {"local_date": {
+        "$gte": (utc_day - timedelta(days=1)).isoformat(), "$lte": (utc_day + timedelta(days=1)).isoformat(),
+    }})
     items: dict[tuple[str, str, str], dict] = {}
     for row in recorded:
         item = from_record(row)
@@ -362,22 +403,24 @@ def today_occurrences(db: sqlite3.Connection, household_id: str, timestamp: int,
     return sorted(items.values(), key=lambda item: (item["due_at"], item["schedule_id"]))
 
 
-def actor_for(db: sqlite3.Connection, identity: HouseholdIdentity) -> tuple[str, str]:
+def actor_for(db: Transaction, identity: HouseholdIdentity) -> tuple[str, str]:
     actor_id = identity.account_id
     if actor_id is None:
-        actor_id = db.execute("SELECT id FROM devices WHERE household_id = ? AND token_hash = ?",
-                              (identity.household_id, identity.token_hash)).fetchone()["id"]
+        actor_id = db.devices.find_one(
+            {"household_id": identity.household_id, "token_hash": identity.token_hash}, ["id"],
+        )["id"]
     return identity.role, actor_id
 
 
-def delivery_actor(db: sqlite3.Connection, occurrence_id: str) -> sqlite3.Row | None:
-    return db.execute(
-        """SELECT actor_role, actor_id FROM medication_occurrence_events
-           WHERE occurrence_id = ? AND status = 'delivered' ORDER BY id LIMIT 1""", (occurrence_id,),
-    ).fetchone()
+def delivery_actor(db: Transaction, occurrence_id: str) -> Document | None:
+    """The actor of the earliest delivery event, as ``{"actor_role": ..., "actor_id": ...}``."""
+    return db.medication_occurrence_events.find_one(
+        {"occurrence_id": occurrence_id, "status": "delivered"}, ["actor_role", "actor_id"],
+        sort=[("_id", ASCENDING)],
+    )
 
 
-def require_current_delivery(db: sqlite3.Connection, identity: HouseholdIdentity, row: sqlite3.Row,
+def require_current_delivery(db: Transaction, identity: HouseholdIdentity, row: Document,
                              timestamp: int) -> Occurrence:
     item = from_record(row)
     current = select_schedule(db, identity.household_id, item.schedule_id)
@@ -398,7 +441,7 @@ class ReminderSpeech:
 def read_delivered_speech(store: HouseholdStore, request: Request, occurrence_id: str) -> ReminderSpeech:
     with store.transaction() as db:
         identity = require_participant(store, db, request)
-        row = db.execute(RECORDED_OCCURRENCES + " AND o.id = ?", (identity.household_id, occurrence_id)).fetchone()
+        row = recorded_occurrence(db, identity.household_id, occurrence_id)
         if row is None:
             raise HTTPException(404, "That reminder isn’t available.")
         item = require_current_delivery(db, identity, row, now())
@@ -406,20 +449,20 @@ def read_delivered_speech(store: HouseholdStore, request: Request, occurrence_id
         return ReminderSpeech(item.wording, grant["id"])
 
 
-def complete_action(db: sqlite3.Connection, identity: HouseholdIdentity, occurrence_id: str,
+def complete_action(db: Transaction, identity: HouseholdIdentity, occurrence_id: str,
                     action: str, timestamp: int) -> None:
-    row = db.execute(RECORDED_OCCURRENCES + " AND o.id = ?", (identity.household_id, occurrence_id)).fetchone()
+    row = recorded_occurrence(db, identity.household_id, occurrence_id)
     if row is None:
-        for schedule in db.execute(CURRENT_SCHEDULES, (identity.household_id,)):
+        for schedule in current_schedules(db, identity.household_id):
             for item in currently_visible(schedule, timestamp):
                 if item.id != occurrence_id:
                     continue
                 if action != "deliver":
                     raise HTTPException(409, "This reminder hasn’t been delivered.")
-                previous = db.execute(
-                    "SELECT id FROM medication_occurrences WHERE schedule_id = ? AND local_date = ? AND local_time = ?",
-                    logical_slot(item),
-                ).fetchone()
+                schedule_id, local_date, local_time = logical_slot(item)
+                previous = db.medication_occurrences.find_one(
+                    {"schedule_id": schedule_id, "local_date": local_date, "local_time": local_time}, ["id"],
+                )
                 if previous is not None or not actionable(item, schedule, timestamp):
                     raise HTTPException(409, "This reminder is no longer available to deliver.")
                 record_occurrence(db, item, "delivered", timestamp, actor_for(db, identity))
@@ -432,7 +475,7 @@ def complete_action(db: sqlite3.Connection, identity: HouseholdIdentity, occurre
     actor = actor_for(db, identity)
     if action == "fail":
         claim = delivery_actor(db, occurrence_id)
-        if claim is None or tuple(claim) != actor:
+        if claim is None or (claim["actor_role"], claim["actor_id"]) != actor:
             raise HTTPException(409, "Only the device that delivered this reminder can report a playback failure.")
     save_event(db, occurrence_id, {"acknowledge": "acknowledged", "decline": "declined", "fail": "failed"}[action],
                timestamp, actor)
@@ -445,7 +488,7 @@ def create_medication_router(store: HouseholdStore) -> APIRouter:
     def list_schedules(request: Request) -> dict:
         with store.transaction() as db:
             identity = store.authorize(db, request, *MANAGERS)
-            rows = db.execute(CURRENT_SCHEDULES + " ORDER BY v.name, s.id", (identity.household_id,))
+            rows = sorted(current_schedules(db, identity.household_id), key=lambda row: (row["name"], row["id"]))
             return {"timezone": household_details(db, identity)["timezone"],
                     "schedules": [schedule_response(row) for row in rows]}
 
@@ -453,18 +496,17 @@ def create_medication_router(store: HouseholdStore) -> APIRouter:
     def create_schedule(request: Request, body: CreateSchedule) -> dict:
         with store.transaction(write=True) as db:
             identity = store.authorize(db, request, *MANAGERS)
-            count = db.execute(
-                "SELECT count(*) FROM medication_schedules WHERE household_id = ? AND cancelled_at IS NULL",
-                (identity.household_id,),
-            ).fetchone()[0]
+            count = db.medication_schedules.count_documents(
+                {"household_id": identity.household_id, "cancelled_at": None},
+            )
             require_available(count, MAX_SCHEDULES, "Cancel an existing schedule before creating another.")
             schedule_id, timestamp = uuid4().hex, now()
             timezone = body.timezone or household_details(db, identity)["timezone"]
-            db.execute(
-                """INSERT INTO medication_schedules (id, household_id, timezone, current_version, notice_recorded_at,
-                   notice_recorded_by) VALUES (?, ?, ?, 1, ?, ?)""",
-                (schedule_id, identity.household_id, timezone, timestamp, identity.account_id),
-            )
+            db.medication_schedules.insert_one({
+                "id": schedule_id, "household_id": identity.household_id, "timezone": timezone, "current_version": 1,
+                "notice_recorded_at": timestamp, "notice_recorded_by": identity.account_id, "cancelled_at": None,
+                "cancelled_by": None,
+            })
             record_revision(db, schedule_id, 1, body, identity, timestamp)
             return schedule_response(select_schedule(db, identity.household_id, schedule_id))
 
@@ -508,8 +550,9 @@ def create_medication_router(store: HouseholdStore) -> APIRouter:
             timestamp = now()
             expire_deliveries(db, identity.household_id, timestamp)
             reconcile_schedule(db, current, timestamp)
-            db.execute("UPDATE medication_schedules SET cancelled_at = ?, cancelled_by = ? WHERE id = ?",
-                       (timestamp, identity.account_id, schedule_id))
+            db.medication_schedules.update_one(
+                {"id": schedule_id}, {"$set": {"cancelled_at": timestamp, "cancelled_by": identity.account_id}},
+            )
         return Response(status_code=204)
 
     return router

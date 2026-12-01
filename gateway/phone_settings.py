@@ -1,6 +1,5 @@
 """Authenticated enrollment for a household's single participant phone line."""
 
-import sqlite3
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -43,10 +42,10 @@ def create_phone_settings_router(store: HouseholdStore):
         with store.transaction() as db:
             identity = allowed(db, request)
             household = identity.household_id
-            entry = db.execute("SELECT * FROM phone_accounts WHERE household_id=?", (household,)).fetchone()
+            entry = db.phone_accounts.find_one({"household_id": household})
             number = entry["number"] if entry else None
             config = request.app.state.phone_config
-            timezone = db.execute("SELECT timezone FROM households WHERE id=?", (household,)).fetchone()[0]
+            timezone = db.households.find_one({"id": household}, ["timezone"])["timezone"]
             return {
                 "configured": config is not None,
                 "companion_number": config.number if config else None,
@@ -72,26 +71,31 @@ def create_phone_settings_router(store: HouseholdStore):
         pin_hash = PASSWORD_HASHER.hash(body.pin)
         with store.transaction(write=True) as db:
             identity = allowed(db, request, manage=True)
-            try:
-                db.execute("""INSERT INTO phone_accounts
-                    (household_id,number,pin_hash,requested_calls,revision,updated_at,quiet_start,quiet_end)
-                    VALUES (?,?,?,?,1,?,?,?)
-                    ON CONFLICT(household_id) DO UPDATE SET
-                    number=excluded.number, pin_hash=excluded.pin_hash, verified=0, outbound=0,
-                    requested_calls=excluded.requested_calls, revision=revision+1, updated_at=excluded.updated_at,
-                    quiet_start=excluded.quiet_start, quiet_end=excluded.quiet_end""",
-                    (identity.household_id, body.number, pin_hash, body.requested_calls, now(), body.quiet_start, body.quiet_end))
-            except sqlite3.IntegrityError:
-                raise HTTPException(409, "This phone number cannot be linked to this household.") from None
+            # A failed write aborts the MongoDB transaction, so the unique number is checked first.
+            # Writers are serialized, so nothing can claim the number between the check and the write.
+            taken = db.phone_accounts.find_one(
+                {"number": body.number, "household_id": {"$ne": identity.household_id}}, ["household_id"],
+            )
+            if taken is not None:
+                raise HTTPException(409, "This phone number cannot be linked to this household.")
+            db.phone_accounts.update_one(
+                {"household_id": identity.household_id},
+                {"$set": {"number": body.number, "pin_hash": pin_hash, "verified": False, "outbound": False,
+                          "requested_calls": body.requested_calls, "updated_at": now(),
+                          "quiet_start": body.quiet_start, "quiet_end": body.quiet_end},
+                 "$inc": {"revision": 1}},  # 1 for a new enrollment, otherwise the next generation.
+                upsert=True,
+            )
         return Response(status_code=204)
 
     @router.post("/pause")
     def pause(request: Request):
         with store.transaction(write=True) as db:
             identity = allowed(db, request)
-            db.execute("""UPDATE phone_accounts SET outbound=0, requested_calls=0, revision=revision+1, updated_at=?
-                        WHERE household_id=? AND (outbound=1 OR requested_calls=1)""",
-                       (now(), identity.household_id))
+            db.phone_accounts.update_one(
+                {"household_id": identity.household_id, "$or": [{"outbound": True}, {"requested_calls": True}]},
+                {"$set": {"outbound": False, "requested_calls": False, "updated_at": now()}, "$inc": {"revision": 1}},
+            )
         return Response(status_code=204)
 
     @router.delete("")
@@ -99,9 +103,12 @@ def create_phone_settings_router(store: HouseholdStore):
         with store.transaction(write=True) as db:
             identity = allowed(db, request, manage=True)
             # Preserve the generation so re-enrollment cannot revive an old call's keypad challenge.
-            db.execute("""UPDATE phone_accounts SET number=NULL, pin_hash=NULL, verified=0, outbound=0,
-                       requested_calls=0, revision=revision+1, updated_at=?, quiet_start='21:00', quiet_end='08:00'
-                       WHERE household_id=? AND number IS NOT NULL""", (now(), identity.household_id))
+            db.phone_accounts.update_one(
+                {"household_id": identity.household_id, "number": {"$ne": None}},
+                {"$set": {"number": None, "pin_hash": None, "verified": False, "outbound": False,
+                          "requested_calls": False, "updated_at": now(), "quiet_start": "21:00", "quiet_end": "08:00"},
+                 "$inc": {"revision": 1}},
+            )
         return Response(status_code=204)
 
     return router

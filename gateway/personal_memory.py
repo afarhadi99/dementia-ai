@@ -2,16 +2,16 @@
 
 import hashlib
 import re
-import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from pymongo import DESCENDING
 
 from .conversation import ConversationError, Message
-from .household_store import HouseholdIdentity, HouseholdStore, now
+from .household_store import Document, HouseholdIdentity, HouseholdStore, Transaction, now
 from .households import HouseholdRoute
 from .profile_voice import MEDICATION, MEDICATION_REPLY
 
@@ -124,7 +124,7 @@ def topic_for(note: str) -> str:
     return "note:" + hashlib.sha256(key.encode()).hexdigest()
 
 
-def find_notes(query: str, notes: list[sqlite3.Row], *, exact_terms: bool = False) -> list[sqlite3.Row]:
+def find_notes(query: str, notes: list[Document], *, exact_terms: bool = False) -> list[Document]:
     """Rank a bounded, already authorized list. A tied best result stays ambiguous."""
     terms = tokens(query)
     if not terms:
@@ -146,18 +146,15 @@ def find_notes(query: str, notes: list[sqlite3.Row], *, exact_terms: bool = Fals
     return [row for score, row in scored if score == best]
 
 
-def setting(db, household):
-    row = db.execute(
-        "SELECT enabled, revision FROM memory_settings WHERE household_id = ?", (household,)
-    ).fetchone()
+def setting(db: Transaction, household: str) -> tuple[bool, int]:
+    row = db.memory_settings.find_one({"household_id": household}, ["enabled", "revision"])
     return (bool(row["enabled"]), row["revision"]) if row else (False, 0)
 
 
-def update_setting(db, household, enabled):
-    db.execute(
-        """INSERT INTO memory_settings (household_id, enabled, revision) VALUES (?, ?, 1)
-                  ON CONFLICT(household_id) DO UPDATE SET enabled=excluded.enabled, revision=revision+1""",
-        (household, enabled),
+def update_setting(db: Transaction, household: str, enabled: bool) -> None:
+    # Upserting with $inc starts from 0, so a new setting begins at revision 1.
+    db.memory_settings.update_one(
+        {"household_id": household}, {"$set": {"enabled": bool(enabled)}, "$inc": {"revision": 1}}, upsert=True,
     )
 
 
@@ -165,16 +162,15 @@ def participant_access(store, db, identity):
     consent = store.latest_consent(db, identity.household_id)
     if not consent or not consent["enabled"]:
         raise HTTPException(403, "Profile sharing is paused.")
-    mode = db.execute("SELECT setup_mode FROM households WHERE id=?", (identity.household_id,)).fetchone()[0]
+    mode = db.households.find_one({"id": identity.household_id}, ["setup_mode"])["setup_mode"]
     return identity.can_use_memory(mode), consent["id"]
 
 
-def notes_for(db, household):
-    return db.execute(
-        """SELECT id, content, created_at, updated_at, version FROM personal_memories
-                         WHERE household_id=? ORDER BY updated_at DESC, rowid DESC""",
-        (household,),
-    ).fetchall()
+def notes_for(db: Transaction, household: str) -> list[Document]:
+    return list(db.personal_memories.find(
+        {"household_id": household}, ["id", "content", "created_at", "updated_at", "version"],
+        sort=[("updated_at", DESCENDING), ("_id", DESCENDING)],
+    ))
 
 
 def safe_note(note):
@@ -188,7 +184,7 @@ def safe_note(note):
 @dataclass
 class TurnMemory:
     store: HouseholdStore
-    authorize: Callable[[sqlite3.Connection], HouseholdIdentity]
+    authorize: Callable[[Transaction], HouseholdIdentity]
     revision: int
     sharing_revision: int
 
@@ -224,9 +220,7 @@ class TurnMemory:
             )
         if len(matches) != 1:
             return "Please choose the note to forget in My memories."
-        db.execute(
-            "DELETE FROM personal_memories WHERE household_id=? AND id=?", (household, matches[0]["id"])
-        )
+        db.personal_memories.delete_one({"household_id": household, "id": matches[0]["id"]})
         update_setting(db, household, True)
         self.revision += 1
         return "I’ve forgotten that note."
@@ -236,34 +230,25 @@ class TurnMemory:
         if not safe_note(note):
             return "I can remember a short personal interest or story. Please leave out medicines and private codes."
         topic = topic_for(note)
-        old = db.execute(
-            "SELECT content FROM personal_memories WHERE household_id=? AND topic=?", (household, topic)
-        ).fetchone()
+        old = db.personal_memories.find_one({"household_id": household, "topic": topic}, ["content"])
         if old and normalized(old["content"]) == normalized(note):
             return f"I already remember: “{old['content']}”."
-        if (
-            not old
-            and db.execute(
-                "SELECT count(*) FROM personal_memories WHERE household_id=?", (household,)
-            ).fetchone()[0]
-            >= MAX_NOTES
-        ):
+        if not old and db.personal_memories.count_documents({"household_id": household}) >= MAX_NOTES:
             return "My memories is full. You can remove an older note there."
         timestamp = now()
-        db.execute(
-            """INSERT INTO personal_memories (id,household_id,topic,content,source_session,created_at,updated_at)
-                      VALUES (?,?,?,?,?,?,?) ON CONFLICT(household_id,topic) DO UPDATE SET
-                      content=excluded.content, source_session=excluded.source_session,
-                      updated_at=excluded.updated_at, version=version+1""",
-            (
-                uuid4().hex,
-                household,
-                topic,
-                note,
-                hashlib.sha256(session_id.encode()).hexdigest(),
-                timestamp,
-                timestamp,
-            ),
+        # $inc on an upsert starts from 0, so a new note begins at version 1.
+        db.personal_memories.update_one(
+            {"household_id": household, "topic": topic},
+            {
+                "$set": {
+                    "content": note,
+                    "source_session": hashlib.sha256(session_id.encode()).hexdigest(),
+                    "updated_at": timestamp,
+                },
+                "$inc": {"version": 1},
+                "$setOnInsert": {"id": uuid4().hex, "created_at": timestamp},
+            },
+            upsert=True,
         )
         if old:
             update_setting(db, household, True)
@@ -351,7 +336,7 @@ def memory_router(store: HouseholdStore):
         with store.transaction() as db:
             household = household_for(db, request)
             enabled, _ = setting(db, household)
-            return {"enabled": enabled, "notes": [dict(row) for row in notes_for(db, household)]}
+            return {"enabled": enabled, "notes": notes_for(db, household)}
 
     @router.put("")
     def configure(body: MemorySwitch, request: Request):
@@ -368,16 +353,22 @@ def memory_router(store: HouseholdStore):
             raise HTTPException(422, "Use a short personal note without medicines or private codes.")
         with store.transaction(write=True) as db:
             household = household_for(db, request)
-            try:
-                updated = db.execute(
-                    """UPDATE personal_memories SET content=?, topic=?, updated_at=?, version=version+1
-                                        WHERE household_id=? AND id=? AND version=?""",
-                    (note, topic_for(note), now(), household, note_id, body.version),
-                )
-            except sqlite3.IntegrityError:
-                raise HTTPException(409, "Another note already covers that topic.") from None
-            if not updated.rowcount:
-                raise HTTPException(409, "That note changed. Reopen My memories to review it.")
+            topic = topic_for(note)
+            current = {"household_id": household, "id": note_id, "version": body.version}
+            changed = HTTPException(409, "That note changed. Reopen My memories to review it.")
+            if db.personal_memories.find_one(current, ["id"]) is None:
+                raise changed
+            # A duplicate-key error would abort the whole transaction, so check the topic first.
+            # Writers are serialized, so nothing can claim the topic between this check and the update.
+            if db.personal_memories.find_one(
+                {"household_id": household, "topic": topic, "id": {"$ne": note_id}}, ["id"],
+            ):
+                raise HTTPException(409, "Another note already covers that topic.")
+            updated = db.personal_memories.update_one(
+                current, {"$set": {"content": note, "topic": topic, "updated_at": now()}, "$inc": {"version": 1}},
+            )
+            if not updated.matched_count:
+                raise changed
             update_setting(db, household, setting(db, household)[0])
         return Response(status_code=204)
 
@@ -385,9 +376,7 @@ def memory_router(store: HouseholdStore):
     def remove(note_id: str, request: Request):
         with store.transaction(write=True) as db:
             household = household_for(db, request)
-            if db.execute(
-                "DELETE FROM personal_memories WHERE household_id=? AND id=?", (household, note_id)
-            ).rowcount:
+            if db.personal_memories.delete_one({"household_id": household, "id": note_id}).deleted_count:
                 update_setting(db, household, setting(db, household)[0])
         return Response(status_code=204)
 

@@ -1,25 +1,24 @@
 import asyncio
 import os
-import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from gateway.app import create_app
 from gateway.conversation import TurnResult
-from gateway.households import HouseholdStore
 from gateway.providers import DemoProvider
+from gateway.testing import temporary_store
 
 
 class HouseholdConversationTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {"DEMO_ASR_PATH": "", "PIPER_VOICE_PATH": ""}))
-        folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.app = create_app(DemoProvider(), HouseholdStore(Path(folder) / "household.db"))
+        self.store = temporary_store()
+        self.addCleanup(self.store.drop)
+        self.app = create_app(DemoProvider(), self.store)
         self.client = self.enterContext(TestClient(self.app, headers={"X-Companion-Request": "1"}))
 
     def register(self, email="person@example.test"):
