@@ -2,9 +2,11 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { fieldText, FormProblem, TextField, TimeZoneField, timeZoneLabel } from "@/components/household-shared";
+import { CheckRow, fieldText, FormProblem, TextField, TimeZoneField, timeZoneLabel } from "@/components/household-shared";
+import { checkboxClass, helpClass, labelClass, outlineActionClass, quietActionClass, textareaClass } from "@/components/household/ui";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
 import { HouseholdError } from "@/lib/household-api";
 import { maxMedicationTimes, type MedicationSchedule } from "@/lib/medication-api";
@@ -67,12 +69,12 @@ function TimeFields({ startingTimes }: { startingTimes: string[] }) {
     window.requestAnimationFrame(() => (next ? inputs.current.get(next.id) : addButton.current)?.focus());
   }
 
-  return <FieldSet className="medication-fieldset">
-    <FieldLegend>Daily reminder times</FieldLegend>
-    <FieldGroup className="household-fields">
+  return <FieldSet className="medication-fieldset min-w-0 gap-3 rounded-2xl border border-border bg-background/50 p-4 sm:p-5">
+    <FieldLegend className={cn(labelClass, "float-left mb-3 w-full text-lg")}>Daily reminder times</FieldLegend>
+    <FieldGroup className="household-fields clear-both gap-4">
       {times.map(({ id, value }, index) => {
         const isDuplicate = (counts.get(value) ?? 0) > 1;
-        return <div className="medication-time-row" key={id}>
+        return <div className="medication-time-row flex flex-wrap items-end gap-x-2 gap-y-1 [&>[data-slot=field]]:min-w-[min(9rem,100%)] [&>[data-slot=field]]:flex-[1_0_9rem]" key={id}>
           <TextField
             label={`Reminder time ${index + 1}`}
             type="time"
@@ -81,6 +83,7 @@ function TimeFields({ startingTimes }: { startingTimes: string[] }) {
             required
             aria-invalid={isDuplicate || undefined}
             aria-describedby={isDuplicate ? duplicateHint : undefined}
+            className="max-w-full min-w-0 aria-invalid:border-destructive"
             onChange={(event) => {
               const value = event.target.value;
               setTimes((current) => current.map((time) => time.id === id ? { ...time, value } : time));
@@ -90,17 +93,17 @@ function TimeFields({ startingTimes }: { startingTimes: string[] }) {
               else inputs.current.delete(id);
             }}
           />
-          {times.length > 1 && <Button type="button" variant="ghost" aria-label={`Remove reminder time ${index + 1}`} onClick={() => remove(id, index)}>
+          {times.length > 1 && <Button type="button" variant="ghost" className={quietActionClass} aria-label={`Remove reminder time ${index + 1}`} onClick={() => remove(id, index)}>
             <Trash2 data-icon="inline-start" aria-hidden="true" /> Remove
           </Button>}
         </div>;
       })}
-      {duplicates && <FieldError id={duplicateHint}>Choose a different time for each reminder.</FieldError>}
-      <div>
-        <Button type="button" variant="outline" ref={addButton} disabled={times.length >= maxMedicationTimes} onClick={add}>
+      {duplicates && <FieldError id={duplicateHint} className="text-[0.9375rem] font-bold">Choose a different time for each reminder.</FieldError>}
+      <div className="grid justify-items-start gap-2">
+        <Button type="button" variant="outline" className={outlineActionClass} ref={addButton} disabled={times.length >= maxMedicationTimes} onClick={add}>
           <Plus data-icon="inline-start" aria-hidden="true" /> Add another time
         </Button>
-        {times.length >= maxMedicationTimes && <p className="household-subtext">You can set up to eight times per schedule.</p>}
+        {times.length >= maxMedicationTimes && <p className={cn("household-subtext", helpClass)}>You can set up to eight times per schedule.</p>}
       </div>
     </FieldGroup>
   </FieldSet>;
@@ -115,47 +118,45 @@ export function MedicationFields({ timezone, schedule }: { timezone: string; sch
   const quietId = useId();
   const hasNewVersion = Boolean(original && schedule && original.version !== schedule.version);
 
-  return <FieldGroup className="household-fields medication-fields">
+  return <FieldGroup className="household-fields medication-fields gap-6">
     {hasNewVersion && <FormProblem message="This schedule changed. Cancel and reopen it to review the latest version." />}
     {original && <>
       <input type="hidden" name="version" value={original.version} readOnly />
       <input type="hidden" name="paused" value={String(original.paused)} readOnly />
     </>}
     <TextField label="Medication name" name="name" defaultValue={original?.name} maxLength={80} description="This appears in the schedule and Today list." required />
-    <Field>
-      <FieldLabel htmlFor={wordingId}>Exact reminder wording</FieldLabel>
-      <Textarea id={wordingId} name="wording" defaultValue={original?.wording} maxLength={500} required aria-describedby={`${wordingId}-hint`} rows={3} />
-      <FieldDescription id={`${wordingId}-hint`}>{pairedDeviceNotice}</FieldDescription>
+    <Field className="gap-2">
+      <FieldLabel htmlFor={wordingId} className={labelClass}>Exact reminder wording</FieldLabel>
+      <Textarea id={wordingId} name="wording" defaultValue={original?.wording} maxLength={500} required aria-describedby={`${wordingId}-hint`} rows={3} className={textareaClass} />
+      <FieldDescription id={`${wordingId}-hint`} className={helpClass}>{pairedDeviceNotice}</FieldDescription>
     </Field>
     <TimeFields startingTimes={original?.times ?? [""]} />
-    {original ? <Field>
+    {original ? <Field className="gap-1 rounded-2xl bg-muted/70 px-4 py-3">
       <input type="hidden" name="timezone" value={original.timezone} readOnly />
-      <p><strong>Time zone</strong> {timeZoneLabel(original.timezone)}</p>
-      <FieldDescription>Times stay in the time zone set when this schedule was created.</FieldDescription>
+      <p><strong className="font-bold">Time zone</strong> {timeZoneLabel(original.timezone)}</p>
+      <FieldDescription className={helpClass}>Times stay in the time zone set when this schedule was created.</FieldDescription>
     </Field> : <TimeZoneField defaultValue={timezone} description="Daily times and quiet hours follow this time zone." />}
-    <div className="medication-field-pair">
+    <div className="medication-field-pair grid gap-4 sm:grid-cols-2 [&_input]:min-w-0 [&_input]:max-w-full">
       <TextField label="Start date" name="start_date" type="date" value={start} onChange={(event) => setStart(event.target.value)} required />
       <TextField label="End date (optional)" name="end_date" type="date" min={start || undefined} defaultValue={original?.end_date ?? ""} />
     </div>
-    <FieldSet className="medication-fieldset">
-      <FieldLegend>Quiet hours</FieldLegend>
-      <FieldGroup className="household-fields">
-        <Field className="medication-check" orientation="horizontal">
-          <input id={quietId} type="checkbox" checked={quiet} onChange={(event) => setQuiet(event.target.checked)} />
-          <FieldLabel htmlFor={quietId}>Use quiet hours for this schedule</FieldLabel>
+    <FieldSet className="medication-fieldset min-w-0 gap-3 rounded-2xl border border-border bg-background/50 p-4 sm:p-5">
+      <FieldLegend className={cn(labelClass, "float-left mb-3 w-full text-lg")}>Quiet hours</FieldLegend>
+      <FieldGroup className="household-fields clear-both gap-4">
+        <Field className="medication-check min-h-11 items-center gap-3" orientation="horizontal">
+          <input id={quietId} type="checkbox" className={cn(checkboxClass, "mt-0")} checked={quiet} onChange={(event) => setQuiet(event.target.checked)} />
+          <FieldLabel htmlFor={quietId} className={cn(labelClass, "min-h-11 cursor-pointer items-center")}>Use quiet hours for this schedule</FieldLabel>
         </Field>
         {quiet && <>
-          <p className="household-subtext">Reminders due during these hours are skipped. An earlier end time means quiet hours continue past midnight.</p>
-          <div className="medication-field-pair">
+          <p className={cn("household-subtext", helpClass)}>Reminders due during these hours are skipped. An earlier end time means quiet hours continue past midnight.</p>
+          <div className="medication-field-pair grid gap-4 sm:grid-cols-2 [&_input]:min-w-0 [&_input]:max-w-full">
             <TextField label="Quiet hours start" name="quiet_start" type="time" defaultValue={original?.quiet_start ?? ""} required />
             <TextField label="Quiet hours end" name="quiet_end" type="time" defaultValue={original?.quiet_end ?? ""} required />
           </div>
         </>}
       </FieldGroup>
     </FieldSet>
-    {!original && <Field className="household-check medication-check" orientation="horizontal">
-      <input id={agreementId} type="checkbox" name="paired_device_notice" required aria-describedby={`${wordingId}-hint`} />
-      <FieldLabel htmlFor={agreementId}>I approve this wording for the companion and its paired devices.</FieldLabel>
-    </Field>}
+    {!original && <CheckRow id={agreementId} name="paired_device_notice" required aria-describedby={`${wordingId}-hint`}
+      className="medication-check" label="I approve this wording for the companion and its paired devices." />}
   </FieldGroup>;
 }

@@ -1,14 +1,15 @@
 "use client";
 
-import { ArrowLeft, BookHeart, Brain } from "lucide-react";
+import { ArrowLeft, BookHeart, Brain, Pencil } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { fieldText, FormProblem, HouseholdEditor, HouseholdFrame } from "@/components/household-shared";
-import { Badge } from "@/components/ui/badge";
+import { dangerQuietActionClass, EmptyNote, helpClass, labelClass, outlineActionClass, PageIntro, Panel, PanelHeader, primaryActionClass, SwitchGlyph, textareaClass } from "@/components/household/ui";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { householdApi, householdDate, HouseholdError, householdErrorMessage, type MemoryNote, type MemoryState } from "@/lib/household-api";
+import { cn } from "@/lib/utils";
 
 type Access = { kind: "loading" | "unavailable" } | { kind: "open"; memory: MemoryState } | { kind: "error"; message: string };
 
@@ -17,11 +18,11 @@ function NoteField({ note }: { note: MemoryNote }) {
   const [draft, setDraft] = useState(note.content);
   const [version] = useState(note.version);
   const changed = version !== note.version;
-  return <Field>
-    <FieldLabel htmlFor={id}>Memory note</FieldLabel>
-    <Textarea name="content" id={id} maxLength={300} value={draft} onChange={(event) => setDraft(event.target.value)} aria-describedby={`${id}-hint`} required />
+  return <Field className="gap-2">
+    <FieldLabel htmlFor={id} className={labelClass}>Memory note</FieldLabel>
+    <Textarea name="content" id={id} maxLength={300} value={draft} onChange={(event) => setDraft(event.target.value)} aria-describedby={`${id}-hint`} required className={cn(textareaClass, "text-lg md:text-lg")} />
     <input type="hidden" name="version" value={version} readOnly />
-    <FieldDescription id={`${id}-hint`}>Use up to 300 characters for a short personal interest or story.</FieldDescription>
+    <FieldDescription id={`${id}-hint`} className={helpClass}>Use up to 300 characters for a short personal interest or story.</FieldDescription>
     {changed && <FormProblem message="This note changed. Cancel and open it again to edit the latest version." />}
   </Field>;
 }
@@ -100,32 +101,34 @@ export function MemoryScreen() {
   }
 
   return (
-    <HouseholdFrame actions={<Button asChild variant="outline"><Link href="/companion"><ArrowLeft data-icon="inline-start" aria-hidden="true" /> Back to companion</Link></Button>}>
-      <div className="memory-settings">
-        <header className="household-intro">
-          <h1>My memories</h1>
-          <p>Choose what Daylily remembers for your next conversation.</p>
-        </header>
+    <HouseholdFrame actions={<Button asChild variant="outline" className={outlineActionClass}><Link href="/companion"><ArrowLeft data-icon="inline-start" aria-hidden="true" /> Back to companion</Link></Button>}>
+      <div className="memory-settings mx-auto w-full max-w-3xl">
+        <PageIntro
+          eyebrow="Your companion"
+          title="My memories"
+          description="Choose what Daylily remembers for your next conversation."
+        />
         <p className="sr-only" role="status">{notice}</p>
-        {access.kind === "loading" && <p role="status">Opening your memories…</p>}
+        {access.kind === "loading" && <p role="status" className="text-lg text-muted-foreground">Opening your memories…</p>}
         {access.kind === "unavailable" && <FormProblem message="Open My memories from your own companion or a paired device with profile sharing on." />}
-        {access.kind === "error" && <div className="household-card household-section">
+        {access.kind === "error" && <Panel className="grid justify-items-start gap-4" aria-label="Memories unavailable">
           <FormProblem message={access.message} />
-          <div><Button onClick={() => { setAccess({ kind: "loading" }); read(); }}>Try again</Button></div>
-        </div>}
+          <Button className={primaryActionClass} onClick={() => { setAccess({ kind: "loading" }); read(); }}>Try again</Button>
+        </Panel>}
 
-        {access.kind === "open" && <div className="memory-settings-cards">
-          <section className="household-card household-section" aria-labelledby="remembering-title">
-            <div className="household-section-head">
-              <div><h2 id="remembering-title"><Brain aria-hidden="true" /> Remembering across conversations</h2></div>
-              <Badge variant="secondary">Memory {access.memory.enabled ? "on" : "off"}</Badge>
+        {access.kind === "open" && <div className="memory-settings-cards grid gap-8">
+          <Panel tone="garden" className="grid gap-5" aria-labelledby="remembering-title">
+            <PanelHeader id="remembering-title" icon={Brain} title="Remembering across conversations" />
+            <div className="flex items-center gap-4 rounded-2xl border border-primary/15 bg-card/85 p-4 sm:p-5">
+              <SwitchGlyph on={access.memory.enabled} size="lg" />
+              <p className="text-xl font-bold">Memory is {access.memory.enabled ? "on" : "off"}</p>
             </div>
-            <p>When memory is on, Daylily can save short interests you mention and notes you ask it to remember. These notes are available on your companion and its authorized paired devices.</p>
-            <p className="household-subtext">{access.memory.enabled ? "Try saying “Remember that I like gardening.”" : "You can keep talking with memory off. Any saved notes are still available below."}</p>
-            <div className="household-actions">
+            <p className="max-w-[62ch] text-lg leading-relaxed">When memory is on, Daylily can save short interests you mention and notes you ask it to remember. These notes are available on your companion and its authorized paired devices.</p>
+            <p className="household-subtext text-lg text-muted-foreground">{access.memory.enabled ? "Try saying “Remember that I like gardening.”" : "You can keep talking with memory off. Any saved notes are still available below."}</p>
+            <div>
               <HouseholdEditor
                 key={String(access.memory.enabled)}
-                trigger={<Button ref={toggle} variant="outline">Turn memory {access.memory.enabled ? "off" : "on"}</Button>}
+                trigger={<Button ref={toggle} variant={access.memory.enabled ? "outline" : "default"} className={access.memory.enabled ? cn(outlineActionClass, "min-h-12 px-5") : primaryActionClass}>Turn memory {access.memory.enabled ? "off" : "on"}</Button>}
                 title={`Turn memory ${access.memory.enabled ? "off" : "on"}?`}
                 description={access.memory.enabled
                   ? "Daylily will stop saving and using notes from conversation. You can still review, edit, or forget them here."
@@ -139,28 +142,37 @@ export function MemoryScreen() {
                 }}
               />
             </div>
-          </section>
+          </Panel>
 
-          <section className="household-card household-section" aria-labelledby="notes-title">
-            <div className="household-section-head"><h2 id="notes-title" tabIndex={-1} ref={notesHeading}><BookHeart aria-hidden="true" /> Saved notes</h2></div>
-            {access.memory.notes.length === 0 ? <p className="household-empty">You don’t have any saved notes yet.</p> : <ul className="household-list memory-list">
-              {access.memory.notes.map((note) => <li key={note.id}>
-                <div><h3>{note.content}</h3><p>Updated <time dateTime={new Date(note.updated_at * 1000).toISOString()}>{householdDate(note.updated_at)}</time></p></div>
-                <div className="household-actions">
+          <section className="grid gap-5" aria-labelledby="notes-title">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h2 id="notes-title" tabIndex={-1} ref={notesHeading} className="flex items-center gap-3 font-heading text-[1.75rem] font-semibold leading-tight">
+                <BookHeart aria-hidden="true" strokeWidth={1.75} className="size-6 text-primary" /> Saved notes
+              </h2>
+              {access.memory.notes.length > 0 && <p className="text-muted-foreground">{access.memory.notes.length === 1 ? "1 note" : `${access.memory.notes.length} notes`}</p>}
+            </div>
+            {access.memory.notes.length === 0 ? <EmptyNote className="text-lg">You don’t have any saved notes yet.</EmptyNote> : <ul className="household-list memory-list grid gap-4">
+              {access.memory.notes.map((note) => <li key={note.id}
+                className="relative grid gap-4 overflow-hidden rounded-2xl border border-border bg-card py-5 pr-5 pl-7 shadow-[0_16px_34px_-26px_rgb(23_35_28/0.5)] before:absolute before:inset-y-0 before:left-0 before:w-1.5 before:bg-bloom/70 sm:py-6 sm:pr-6 sm:pl-8">
+                <div className="grid gap-2">
+                  <h3 className="font-heading text-[1.375rem] font-medium leading-snug [overflow-wrap:anywhere]">{note.content}</h3>
+                  <p className="text-[0.9375rem] text-muted-foreground">Updated <time dateTime={new Date(note.updated_at * 1000).toISOString()}>{householdDate(note.updated_at)}</time></p>
+                </div>
+                <div className="household-actions flex flex-wrap gap-2">
                   <HouseholdEditor
-                    trigger={<Button variant="outline" aria-label={`Edit note: ${note.content}`}>Edit note</Button>}
+                    trigger={<Button variant="outline" className={outlineActionClass} aria-label={`Edit note: ${note.content}`}><Pencil data-icon="inline-start" aria-hidden="true" /> Edit note</Button>}
                     title="Edit this memory"
                     description="Change the note to the way you remember it."
                     onSave={(fields) => correct(note, fields)}
                   ><NoteField note={note} /></HouseholdEditor>
                   <HouseholdEditor
-                    trigger={<Button variant="ghost" aria-label={`Forget note: ${note.content}`}>Forget note</Button>}
+                    trigger={<Button variant="ghost" className={dangerQuietActionClass} aria-label={`Forget note: ${note.content}`}>Forget note</Button>}
                     title="Forget this note?"
                     description="Daylily will remove this saved note from your memories."
                     saveLabel="Forget note"
                     danger
                     onSave={() => forget(note)}
-                  ><p className="memory-forget-quote">{note.content}</p></HouseholdEditor>
+                  ><blockquote className="memory-forget-quote rounded-xl border-l-4 border-bloom/70 bg-muted/70 px-4 py-3 font-heading text-lg [overflow-wrap:anywhere]">{note.content}</blockquote></HouseholdEditor>
                 </div>
               </li>)}
             </ul>}

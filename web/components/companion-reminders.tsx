@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Bell, Check, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { HouseholdError } from "@/lib/household-api";
 import { actOnMedication, formatMedicationOccurrenceTime, getMedicationToday, type MedicationOccurrence } from "@/lib/medication-api";
 import { useReminderVoice } from "@/lib/use-reminder-voice";
@@ -144,32 +145,42 @@ export function CompanionReminders({ householdId, canManage, conversationBusy, o
   const active = snapshot?.items.filter((item) => item.actionable && item.status === "delivered") ?? [];
   const upcoming = snapshot?.items.filter((item) => item.status === "upcoming").sort((a, b) => a.due_at - b.due_at)[0];
 
-  return <section className="companion-reminders" aria-labelledby="companion-reminders-heading">
-    <div className="reminder-heading">
-      <h2 id="companion-reminders-heading" tabIndex={-1} ref={heading}><Bell aria-hidden="true" /> Medication reminders</h2>
-      {canManage && <Link className="household-link" href="/household/medications">Manage medications</Link>}
+  const due = active.length > 0;
+  const actionButton = "h-auto min-h-14 gap-2 rounded-xl px-5 py-2 text-lg font-bold whitespace-normal [&_svg:not([class*='size-'])]:size-5";
+
+  return <section aria-labelledby="companion-reminders-heading" data-due={due || undefined}
+    className={cn("mb-6 rounded-3xl border px-5 py-5 [overflow-wrap:anywhere] md:px-8 md:py-6",
+      due ? "border-bloom/40 bg-bloom-soft/60 shadow-[0_1.5rem_3rem_-2rem_rgb(165_67_26/0.45)]" : "bg-card")}>
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+      <h2 id="companion-reminders-heading" tabIndex={-1} ref={heading} className="flex items-center gap-3 rounded-md text-2xl font-semibold md:text-[1.75rem]">
+        <span aria-hidden="true" className={cn("grid size-11 shrink-0 place-items-center rounded-full", due ? "bg-card text-bloom-ink" : "bg-garden-soft text-primary")}>
+          <Bell className="size-5" strokeWidth={1.75} aria-hidden="true" />
+        </span>
+        Medication reminders
+      </h2>
+      {canManage && <Link className="inline-flex min-h-12 items-center rounded-md px-1 font-bold text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary" href="/household/medications">Manage medications</Link>}
     </div>
     <div aria-live="polite" aria-atomic="true" className="sr-only">{active.map((item) => item.wording).join(" ")}</div>
-    {active.map((item) => <article className="due-reminder" key={item.id} aria-label={item.name + " reminder"}>
-      <h3>{item.name} · {formatMedicationOccurrenceTime(item)}</h3>
-      <p className="reminder-wording">{item.wording}</p>
-      <div className="reminder-actions">
-        <Button className="utility-button" variant="secondary" disabled={!!responding} onClick={() => void respond(item, "acknowledge")}><Check aria-hidden="true" /> I heard you</Button>
-        <Button className="utility-button" variant="outline" disabled={!!responding} onClick={() => void respond(item, "decline")}>Decline reminder</Button>
-        <Button className="utility-button" variant="outline" disabled={conversationBusy} onClick={() => {
+    {active.map((item) => <article className="mt-5 rounded-2xl border border-bloom/30 bg-card p-5 md:p-7" key={item.id} aria-label={item.name + " reminder"}>
+      <h3 className="text-2xl font-semibold md:text-[1.75rem]">{item.name} · {formatMedicationOccurrenceTime(item)}</h3>
+      <p className="mt-2 text-xl leading-relaxed whitespace-pre-wrap md:text-2xl">{item.wording}</p>
+      <div className="mt-6 grid gap-3 sm:grid-cols-[1.4fr_1fr_1fr]">
+        <Button className={cn(actionButton, "hover:bg-primary/90")} disabled={!!responding} onClick={() => void respond(item, "acknowledge")}><Check strokeWidth={1.75} aria-hidden="true" /> I heard you</Button>
+        <Button className={cn(actionButton, "bg-card")} variant="outline" disabled={!!responding} onClick={() => void respond(item, "decline")}>Decline reminder</Button>
+        <Button className={cn(actionButton, "bg-card")} variant="outline" disabled={conversationBusy} onClick={() => {
           toRead.current.delete(item.id);
           if (reading === item.id) stop(); else void read(item);
-        }}>{reading === item.id ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}{reading === item.id ? "Stop reading" : "Read aloud"}</Button>
+        }}>{reading === item.id ? <VolumeX strokeWidth={1.75} aria-hidden="true" /> : <Volume2 strokeWidth={1.75} aria-hidden="true" />}{reading === item.id ? "Stop reading" : "Read aloud"}</Button>
       </div>
     </article>)}
-    {!active.length && <p>{problem || (upcoming ? "Next today · " + formatMedicationOccurrenceTime(upcoming) + " · " + upcoming.name
+    {!active.length && <p className="mt-2 text-lg text-muted-foreground">{problem || (upcoming ? "Next today · " + formatMedicationOccurrenceTime(upcoming) + " · " + upcoming.name
       : snapshot ? "No reminders coming up today." : "Checking today’s reminders…")}</p>}
-    <label className="reminder-sound"><input type="checkbox" checked={sound} onChange={(event) => {
+    <label className="mt-3 inline-flex min-h-12 cursor-pointer items-center gap-3 text-lg"><input type="checkbox" className="size-6 shrink-0 cursor-pointer accent-primary" checked={sound} onChange={(event) => {
       const enabled = event.target.checked;
       setSound(enabled);
       if (!enabled) stop();
       try { window.localStorage.setItem(preference, enabled ? "on" : "off"); } catch { /* Valid for this page visit. */ }
     }} /> Read new reminders aloud on this device</label>
-    {snapshot && (voiceNotice || notice) && <p role="status">{voiceNotice || notice}</p>}
+    {snapshot && (voiceNotice || notice) && <p role="status" className="mt-2 text-lg font-semibold">{voiceNotice || notice}</p>}
   </section>;
 }

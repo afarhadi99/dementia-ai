@@ -1,22 +1,38 @@
 "use client";
 
-import { KeyRound, Laptop, UserRoundPlus } from "lucide-react";
-import { useState } from "react";
+import { Clock, KeyRound, Laptop, MonitorSmartphone, RefreshCw, UserRound, UserRoundPlus } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { fieldText, HouseholdEditor, ShareCode, TextField } from "@/components/household-shared";
+import { dangerQuietActionClass, EmptyNote, ListRow, outlineActionClass, Panel, PanelHeader } from "@/components/household/ui";
 import { Button } from "@/components/ui/button";
 import { householdApi, householdDate, type AccessCode, type HouseholdState } from "@/lib/household-api";
 
 type Update = (change: (state: HouseholdState) => HouseholdState, notice: string) => void;
 
+function RowLabel({ icon: Icon, title, detail }: { icon: typeof Laptop; title: ReactNode; detail: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-3.5">
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-primary"><Icon aria-hidden="true" strokeWidth={1.75} className="size-5" /></span>
+      <div className="min-w-0">
+        <h3 className="text-lg font-bold leading-snug [overflow-wrap:anywhere]">{title}</h3>
+        <p className="text-[0.9375rem] text-muted-foreground">{detail}</p>
+      </div>
+    </div>
+  );
+}
+
 function Devices({ devices, update, refresh }: { devices: HouseholdState["devices"]; update: Update; refresh: (announce?: boolean) => void }) {
   const [code, setCode] = useState<AccessCode | null>(null);
 
   return (
-    <section className="household-card household-section" aria-labelledby="devices-title">
-      <div className="household-section-head">
-        <div><h2 id="devices-title"><Laptop aria-hidden="true" /> Paired devices</h2><p>Give another browser access to the companion.</p></div>
-        <HouseholdEditor
-          trigger={<Button variant="outline">Pair a device</Button>}
+    <Panel className="grid gap-6" aria-labelledby="devices-title">
+      <PanelHeader
+        id="devices-title"
+        icon={Laptop}
+        title="Paired devices"
+        description="Give another browser, such as a tablet at home, access to the companion."
+        actions={<HouseholdEditor
+          trigger={<Button variant="outline" className={outlineActionClass}>Pair a device</Button>}
           title="Pair a device"
           description="Name the device so you can recognize it when you manage access."
           saveLabel="Create pairing code"
@@ -24,16 +40,16 @@ function Devices({ devices, update, refresh }: { devices: HouseholdState["device
             setCode(await householdApi.pairDevice(fieldText(fields, "label")));
             update((current) => current, "Pairing code ready.");
           }}
-        ><TextField label="Device name" name="label" placeholder="Living room tablet" required maxLength={80} /></HouseholdEditor>
-      </div>
+        ><TextField label="Device name" name="label" placeholder="Living room tablet" required maxLength={80} /></HouseholdEditor>}
+      />
 
       {code && <ShareCode key={code.code} title="One-time pairing code" access={code}>On the device you want to pair, open Daylily and choose Pair this device. Enter this code there.</ShareCode>}
 
-      {devices.length === 0 ? <p className="household-empty">No devices paired yet.</p> : <ul className="household-list access-list">
-        {devices.map((device) => <li key={device.id}>
-          <div><h3>{device.label}</h3><p>Paired {householdDate(device.created_at)}</p></div>
+      {devices.length === 0 ? <EmptyNote>No devices paired yet.</EmptyNote> : <ul className="household-list access-list grid">
+        {devices.map((device) => <ListRow key={device.id}>
+          <RowLabel icon={MonitorSmartphone} title={device.label} detail={`Paired ${householdDate(device.created_at)}`} />
           <HouseholdEditor
-            trigger={<Button variant="ghost" aria-label={`Revoke access for ${device.label}`}>Revoke access</Button>}
+            trigger={<Button variant="ghost" className={dangerQuietActionClass} aria-label={`Revoke access for ${device.label}`}>Revoke access</Button>}
             title={`Revoke ${device.label}?`}
             description="This device will lose access to the household’s companion. It can be paired again with a new code."
             saveLabel="Revoke access"
@@ -43,11 +59,11 @@ function Devices({ devices, update, refresh }: { devices: HouseholdState["device
               update((current) => ({ ...current, devices: current.devices.filter((item) => item.id !== device.id) }), "Device access revoked.");
             }}
           />
-        </li>)}
+        </ListRow>)}
       </ul>}
 
-      {code && <div className="household-actions"><Button variant="outline" onClick={() => refresh(true)}>Refresh devices</Button></div>}
-    </section>
+      {code && <div><Button variant="outline" className={outlineActionClass} onClick={() => refresh(true)}><RefreshCw data-icon="inline-start" aria-hidden="true" /> Refresh devices</Button></div>}
+    </Panel>
   );
 }
 
@@ -55,11 +71,14 @@ function Caregivers({ state, update, refresh }: { state: HouseholdState; update:
   const [code, setCode] = useState<AccessCode | null>(null);
 
   return (
-    <section className="household-card household-section" aria-labelledby="caregivers-title">
-      <div className="household-section-head">
-        <div><h2 id="caregivers-title"><UserRoundPlus aria-hidden="true" /> Caregivers</h2><p>Invite someone you trust to help manage this household.</p></div>
-        <HouseholdEditor
-          trigger={<Button variant="outline">Invite caregiver</Button>}
+    <Panel className="grid gap-6" aria-labelledby="caregivers-title">
+      <PanelHeader
+        id="caregivers-title"
+        icon={UserRoundPlus}
+        title="Caregivers"
+        description="Invite someone you trust to help manage this household."
+        actions={<HouseholdEditor
+          trigger={<Button variant="outline" className={outlineActionClass}>Invite caregiver</Button>}
           title="Invite a caregiver"
           description="Caregivers can see and edit the household’s profile, family photos and medication schedules, check reminder responses, and manage paired devices. Share the code directly with the person you’re inviting."
           saveLabel="Create invitation"
@@ -69,15 +88,15 @@ function Caregivers({ state, update, refresh }: { state: HouseholdState; update:
             const { id, expires_at } = access;
             update((current) => id && expires_at ? { ...current, invitations: [...current.invitations, { id, expires_at }] } : current, "Invitation code ready.");
           }}
-        />
-      </div>
+        />}
+      />
 
       {code && <ShareCode key={code.code} access={code} title="Caregiver invitation code">Ask your caregiver to choose Use a caregiver invitation from setup and enter this code once.</ShareCode>}
-      {state.caregivers.length === 0 && state.invitations.length === 0 ? <p className="household-empty">No caregivers or pending invitations.</p> : <ul className="household-list access-list">
-        {state.caregivers.map((caregiver) => <li key={caregiver.id}>
-          <div><h3>{caregiver.email}</h3><p>Caregiver</p></div>
+      {state.caregivers.length === 0 && state.invitations.length === 0 ? <EmptyNote>No caregivers or pending invitations.</EmptyNote> : <ul className="household-list access-list grid">
+        {state.caregivers.map((caregiver) => <ListRow key={caregiver.id}>
+          <RowLabel icon={UserRound} title={caregiver.email} detail="Caregiver" />
           <HouseholdEditor
-            trigger={<Button variant="ghost" aria-label={`Remove caregiver ${caregiver.email}`}>Remove access</Button>}
+            trigger={<Button variant="ghost" className={dangerQuietActionClass} aria-label={`Remove caregiver ${caregiver.email}`}>Remove access</Button>}
             title="Remove caregiver access?"
             description={`${caregiver.email} and the devices they paired will lose access to this household.`}
             saveLabel="Remove access"
@@ -88,11 +107,11 @@ function Caregivers({ state, update, refresh }: { state: HouseholdState; update:
               refresh();
             }}
           />
-        </li>)}
-        {state.invitations.map((invite) => <li key={invite.id}>
-          <div><h3>Pending invitation</h3><p>Expires {householdDate(invite.expires_at)}</p></div>
+        </ListRow>)}
+        {state.invitations.map((invite) => <ListRow key={invite.id}>
+          <RowLabel icon={Clock} title="Pending invitation" detail={`Expires ${householdDate(invite.expires_at)}`} />
           <HouseholdEditor
-            trigger={<Button variant="ghost">Cancel invitation</Button>}
+            trigger={<Button variant="ghost" className={dangerQuietActionClass}>Cancel invitation</Button>}
             title="Cancel this invitation?"
             description="The person you invited will no longer be able to join using this code."
             saveLabel="Cancel invitation"
@@ -103,9 +122,9 @@ function Caregivers({ state, update, refresh }: { state: HouseholdState; update:
               update((current) => ({ ...current, invitations: current.invitations.filter((item) => item.id !== invite.id) }), "Invitation canceled.");
             }}
           />
-        </li>)}
+        </ListRow>)}
       </ul>}
-    </section>
+    </Panel>
   );
 }
 
@@ -113,11 +132,14 @@ function Recovery({ update }: { update: Update }) {
   const [code, setCode] = useState<AccessCode | null>(null);
 
   return (
-    <section className="household-card household-section" aria-labelledby="recovery-title">
-      <div className="household-section-head">
-        <div><h2 id="recovery-title"><KeyRound aria-hidden="true" /> Account recovery</h2><p>Save a recovery code so you can reset your password.</p></div>
-        <HouseholdEditor
-          trigger={<Button variant="outline">Create recovery code</Button>}
+    <Panel tone="paper" className="grid gap-6" aria-labelledby="recovery-title">
+      <PanelHeader
+        id="recovery-title"
+        icon={KeyRound}
+        title="Account recovery"
+        description="Save a recovery code so you can reset your password."
+        actions={<HouseholdEditor
+          trigger={<Button variant="outline" className={outlineActionClass}>Create recovery code</Button>}
           title="Create a recovery code?"
           description="This replaces any recovery code you already saved. Keep the new code somewhere private."
           saveLabel="Create recovery code"
@@ -125,14 +147,14 @@ function Recovery({ update }: { update: Update }) {
             setCode(await householdApi.createRecoveryCode());
             update((current) => current, "Recovery code ready.");
           }}
-        />
-      </div>
+        />}
+      />
 
       {code && <>
         <ShareCode key={code.code} access={code} title="Your recovery code">Save this code now. You can use it once with your email to reset your password.</ShareCode>
-        <div className="household-actions"><Button variant="outline" onClick={() => setCode(null)}>Hide recovery code</Button></div>
+        <div><Button variant="outline" className={outlineActionClass} onClick={() => setCode(null)}>Hide recovery code</Button></div>
       </>}
-    </section>
+    </Panel>
   );
 }
 

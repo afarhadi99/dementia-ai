@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Daylily mark. Keep in sync with LOGO_MARK in components/brand/logo.tsx. -->
+  <g transform="translate(32 32)">
+    <g fill="#b8471b">
+      <path transform="rotate(60)" d="M0 -4 C -8 -11, -7.5 -21, 0 -29 C 7.5 -21, 8 -11, 0 -4 Z"/>
+      <path transform="rotate(180)" d="M0 -4 C -8 -11, -7.5 -21, 0 -29 C 7.5 -21, 8 -11, 0 -4 Z"/>
+      <path transform="rotate(300)" d="M0 -4 C -8 -11, -7.5 -21, 0 -29 C 7.5 -21, 8 -11, 0 -4 Z"/>
+    </g>
+    <g fill="#d9622b">
+      <path d="M0 -2 C -13 -9, -13.5 -22, 0 -30 C 13.5 -22, 13 -9, 0 -2 Z"/>
+      <path transform="rotate(120)" d="M0 -2 C -13 -9, -13.5 -22, 0 -30 C 13.5 -22, 13 -9, 0 -2 Z"/>
+      <path transform="rotate(240)" d="M0 -2 C -13 -9, -13.5 -22, 0 -30 C 13.5 -22, 13 -9, 0 -2 Z"/>
+    </g>
+    <circle r="9" fill="#f2b33d"/>
+    <circle r="4" fill="#24412f"/>
+  </g>
+</svg>
