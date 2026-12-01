@@ -22,8 +22,10 @@ services:
         sync: false
       - key: LLM_MODEL
         value: deepseek-ai/DeepSeek-V4.1-Flash
-      - key: VOYAGE_API_KEY
-        sync: false
+      - key: EMBEDDINGS_PROVIDER
+        value: atlas
+      - key: ATLAS_MEMORY_CREATE_INDEX
+        value: "1"
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_VOICE_ID

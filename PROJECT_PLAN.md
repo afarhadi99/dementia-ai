@@ -19,7 +19,7 @@ Plan for an English-language, US family pilot with one full-stack engineer and p
 | Web | Next.js, TypeScript, shadcn/ui, Tailwind | Responsive caregiver and companion views, sign-in, invitations, device pairing, typed and spoken interaction |
 | Application and voice gateway | Next.js and FastAPI in one Render Docker service | One authorization and conversation service for web and phone. Render hosts the current public preview |
 | Inference | Modal Model API, ElevenLabs speech options, Voyage or local embeddings | The same companion response logic handles browser and phone turns. The browser sends a short recording or text and receives a complete reply |
-| Durable state | MongoDB replica set or Atlas | Transactional household membership, sharing, photos, versioned notes and embeddings, reminder schedules, and call outcomes |
+| Durable state | MongoDB replica set or Atlas, with native Atlas Vector Search when enabled | Transactional household membership, sharing, photos, versioned notes, reminder schedules, and call outcomes. Atlas manages embeddings in a separate versioned search collection |
 | Scheduled jobs | Optional loop in the gateway, with MongoDB dispatch claims | Claim each current, consented reminder once and reconcile signed callbacks. The hosted pilot needs an always-on process |
 | Telephone | Twilio Programmable Voice with Gather and Say | Keypad verification, spoken inbound turns, opt-in outbound reminders, and signed status callbacks |
 

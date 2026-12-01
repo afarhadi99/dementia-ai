@@ -240,7 +240,7 @@ class LocalEmbedder:
 
 def create_embedder(settings: EmbeddingSettings) -> Embedder | None:
     """The configured embedder, or None when meaning-based recall is off."""
-    if settings.provider == "none":
+    if settings.provider in {"none", "atlas"}:
         return None
     if settings.provider == "voyage":
         if not settings.voyage_api_key:

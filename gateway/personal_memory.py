@@ -10,11 +10,18 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from pymongo import DESCENDING
 
+from .atlas_memory import AtlasNoteRetriever
 from .conversation import ConversationError, Message
-from .household_store import Document, HouseholdIdentity, HouseholdStore, Transaction, now
+from .household_store import (
+    Document,
+    HouseholdIdentity,
+    HouseholdStore,
+    Transaction,
+    now,
+)
 from .households import HouseholdRoute
-from .profile_voice import MEDICATION, MEDICATION_REPLY
 from .memory_retrieval import VECTOR_FIELDS, NoteRetriever, relevant
+from .profile_voice import MEDICATION, MEDICATION_REPLY
 from .settings import EmbeddingSettings
 
 MAX_NOTES = 200
@@ -158,6 +165,8 @@ def update_setting(db: Transaction, household: str, enabled: bool) -> None:
     db.memory_settings.update_one(
         {"household_id": household}, {"$set": {"enabled": bool(enabled)}, "$inc": {"revision": 1}}, upsert=True,
     )
+    if not enabled:
+        db.memory_search_documents.delete_many({"household_id": household})
 
 
 def participant_access(store, db, identity):
@@ -193,10 +202,10 @@ class TurnMemory:
     authorize: Callable[[Transaction], HouseholdIdentity]
     revision: int
     sharing_revision: int
-    retriever: NoteRetriever | None = None
+    retriever: NoteRetriever | AtlasNoteRetriever | None = None
 
     @classmethod
-    def open(cls, store, authorize, retriever: NoteRetriever | None = None):
+    def open(cls, store, authorize, retriever: NoteRetriever | AtlasNoteRetriever | None = None):
         with store.transaction() as db:
             identity = authorize(db)
             allowed, sharing_revision = participant_access(store, db, identity)
@@ -223,11 +232,14 @@ class TurnMemory:
             household, enabled = self.check(db)
             if not enabled:
                 return ()
-            rows = notes_for(db, household, with_vectors=self.retriever is not None)
-        if self.retriever is not None:
+            rows = notes_for(db, household, with_vectors=isinstance(self.retriever, NoteRetriever))
+        if isinstance(self.retriever, AtlasNoteRetriever):
+            chosen = self.retriever.relevant(self.store, household, query, rows, limit, authorize=self.check)
+        elif self.retriever is not None:
             chosen = self.retriever.relevant(self.store, household, query, rows, limit)
         else:
             chosen = relevant(query, rows, settings=EmbeddingSettings(), limit=limit)
+        self.revalidate()
         return tuple(row["content"] for row in chosen)
 
     def forget_note(self, db, household, target, history):
@@ -242,6 +254,7 @@ class TurnMemory:
         if len(matches) != 1:
             return "Please choose the note to forget in My memories."
         db.personal_memories.delete_one({"household_id": household, "id": matches[0]["id"]})
+        db.memory_search_documents.delete_one({"household_id": household, "note_id": matches[0]["id"]})
         update_setting(db, household, True)
         self.revision += 1
         return "I’ve forgotten that note."
@@ -251,7 +264,7 @@ class TurnMemory:
         if not safe_note(note):
             return "I can remember a short personal interest or story. Please leave out medicines and private codes."
         topic = topic_for(note)
-        old = db.personal_memories.find_one({"household_id": household, "topic": topic}, ["content"])
+        old = db.personal_memories.find_one({"household_id": household, "topic": topic}, ["id", "content"])
         if old and normalized(old["content"]) == normalized(note):
             return f"I already remember: “{old['content']}”."
         if not old and db.personal_memories.count_documents({"household_id": household}) >= MAX_NOTES:
@@ -273,6 +286,7 @@ class TurnMemory:
             upsert=True,
         )
         if old:
+            db.memory_search_documents.delete_one({"household_id": household, "note_id": old["id"]})
             update_setting(db, household, True)
             self.revision += 1
         return f"I’ll remember: “{note}”."
@@ -318,7 +332,7 @@ class TurnMemory:
             # Confirmed profile facts and the ordinary greeting retain precedence.
             if not baseline.startswith("I’m not sure"):
                 return baseline
-            rows = notes_for(db, household, with_vectors=self.retriever is not None)
+            rows = notes_for(db, household, with_vectors=isinstance(self.retriever, NoteRetriever))
             if key in {
                 "what do you remember",
                 "what do you remember about me",
@@ -330,7 +344,12 @@ class TurnMemory:
                 return self.answer(find_notes(phrase, rows), key, baseline)
             recall_rows = rows
         # A note deleted meanwhile bumps the memory revision, and the turn is then discarded (410).
-        return self.answer(self.retriever.choose(self.store, household, phrase, recall_rows), key, baseline)
+        if isinstance(self.retriever, AtlasNoteRetriever):
+            matches = self.retriever.choose(self.store, household, phrase, recall_rows, authorize=self.check)
+        else:
+            matches = self.retriever.choose(self.store, household, phrase, recall_rows)
+        self.revalidate()
+        return self.answer(matches, key, baseline)
 
     @staticmethod
     def answer(matches: list[Document], key: str, baseline: str) -> str:
@@ -399,6 +418,7 @@ def memory_router(store: HouseholdStore):
             )
             if not updated.matched_count:
                 raise changed
+            db.memory_search_documents.delete_one({"household_id": household, "note_id": note_id})
             update_setting(db, household, setting(db, household)[0])
         return Response(status_code=204)
 
@@ -407,6 +427,7 @@ def memory_router(store: HouseholdStore):
         with store.transaction(write=True) as db:
             household = household_for(db, request)
             if db.personal_memories.delete_one({"household_id": household, "id": note_id}).deleted_count:
+                db.memory_search_documents.delete_one({"household_id": household, "note_id": note_id})
                 update_setting(db, household, setting(db, household)[0])
         return Response(status_code=204)
 

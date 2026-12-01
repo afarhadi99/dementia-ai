@@ -67,6 +67,7 @@ INDEXES: list[IndexSpec] = [
     ("memory_settings", [("household_id", ASCENDING)], {"unique": True}),
     ("personal_memories", [("id", ASCENDING)], {"unique": True}),
     ("personal_memories", [("household_id", ASCENDING), ("topic", ASCENDING)], {"unique": True}),
+    ("memory_search_documents", [("household_id", ASCENDING), ("note_id", ASCENDING)], {"unique": True}),
     ("medication_schedules", [("id", ASCENDING)], {"unique": True}),
     ("medication_schedules", [("household_id", ASCENDING)], {}),
     ("medication_schedule_versions", [("schedule_id", ASCENDING), ("version", ASCENDING)], {"unique": True}),
@@ -260,6 +261,29 @@ class HouseholdStore:
             read_concern=ReadConcern("snapshot"),
         ):
             self._database["meta"].find_one({"_id": "schema"}, {"_id": 1}, session=session)
+
+    def search_memory(self, pipeline: list[dict]) -> list[Document]:
+        # Vector Search runs outside MongoDB's transactional snapshot.
+        return list(self._database["memory_search_documents"].aggregate(pipeline))
+
+    def memory_search_index(self, name: str, model=None) -> str:
+        with timeout(4):
+            collection = self._database["memory_search_documents"]
+            indexes = list(collection.list_search_indexes(name=name))
+            if indexes:
+                expected = model.document["definition"] if model else None
+                actual = indexes[0].get("latestDefinition")
+                if expected and actual and not all(
+                    any(all(field.get(key) == value for key, value in wanted.items())
+                        for field in actual.get("fields", []))
+                    for wanted in expected["fields"]
+                ):
+                    return "incompatible"
+                return "ready" if indexes[0].get("queryable") else "building"
+            if model:
+                collection.create_search_index(model)
+                return "building"
+            return "missing"
 
     @contextmanager
     def transaction(self, *, write: bool = False):
@@ -455,6 +479,8 @@ class HouseholdStore:
             "id": db.next_sequence("consents"), "household_id": household_id, "enabled": bool(enabled),
             "recorded_by": account_id, "recorded_at": now(),
         })
+        if not enabled:
+            db.memory_search_documents.delete_many({"household_id": household_id})
 
     def family_entry(self, db: Transaction, household_id: str, entry_id: str) -> dict:
         row = db.family_entries.find_one(

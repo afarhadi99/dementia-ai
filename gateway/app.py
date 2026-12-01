@@ -23,6 +23,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
+from .atlas_memory import AtlasNoteRetriever
 from .contacts import create_contacts_router
 from .conversation import (
     MAX_AUDIO_BYTES,
@@ -181,7 +182,10 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
         speech = create_speech_service(settings.speech)
         model = create_companion_model(settings.llm)
         embedder = create_embedder(settings.embeddings)
-        application.state.note_retriever = NoteRetriever(embedder, settings.embeddings) if embedder else None
+        retriever = NoteRetriever(embedder, settings.embeddings) if embedder else None
+        if settings.embeddings.provider == "atlas":
+            retriever = AtlasNoteRetriever(settings.embeddings)
+        application.state.note_retriever = retriever
         application.state.speech = speech
         application.state.profile_voice = ProfileVoiceProvider(
             asr_path=os.getenv("DEMO_ASR_PATH", ""), voice_path=os.getenv("PIPER_VOICE_PATH", ""),
@@ -210,9 +214,16 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
             sweeper = asyncio.create_task(expire_idle_sessions(conversations))
             phone_worker = asyncio.create_task(run_phone_dispatch(store, phone)) if phone and phone.outbound_enabled else None
             application.state.phone_worker = phone_worker
+            atlas_worker = asyncio.create_task(retriever.monitor_index(
+                store, create=os.getenv("ATLAS_MEMORY_CREATE_INDEX") == "1",
+            )) if isinstance(retriever, AtlasNoteRetriever) else None
             try:
                 yield
             finally:
+                if atlas_worker is not None:
+                    atlas_worker.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await atlas_worker
                 if phone_worker is not None:
                     phone_worker.cancel()
                     with suppress(asyncio.CancelledError):
@@ -242,9 +253,13 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
         response.headers.update(NO_STORE)
         settings = getattr(request.app.state, "settings", None)
         phone = getattr(request.app.state, "phone_config", None)
+        providers = settings.describe() if settings else None
+        retriever = getattr(request.app.state, "note_retriever", None)
+        if providers and isinstance(retriever, AtlasNoteRetriever):
+            providers["memory_recall"]["index_status"] = retriever.status
         return {
             "status": "ok",
-            "providers": settings.describe() if settings else None,
+            "providers": providers,
             "phone": {"inbound_configured": phone is not None, "outbound_enabled": bool(phone and phone.outbound_enabled)},
         }
 

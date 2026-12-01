@@ -12,6 +12,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from gateway.app import create_app
+from gateway.atlas_memory import AtlasNoteRetriever, index_model
 from gateway.memory_retrieval import NoteRetriever
 from gateway.providers import DemoProvider
 from gateway.settings import EmbeddingSettings
@@ -134,6 +135,45 @@ class SemanticRecallTest(unittest.TestCase):
         self.embedder.fail = True
         # With no vectors the keyword recall still answers keyword questions.
         self.assertEqual(self.say("What was my first car?"), "You told me: “my first car was a blue Beetle”.")
+
+    def test_atlas_uses_versioned_candidates_and_ignores_stale_or_foreign_hits(self):
+        self.register()
+        retriever = AtlasNoteRetriever(EmbeddingSettings(provider="atlas", semantic_weight=0.8))
+        retriever.status = "ready"
+        self.app.state.note_retriever = retriever
+        self.say("Remember that my first car was a blue Beetle")
+        primary = self.client.get("/api/household/state").json()["household_id"]
+        old_id = None
+
+        def search(pipeline):
+            nonlocal old_id
+            options = pipeline[0]["$vectorSearch"]
+            self.assertEqual(options["filter"], {"household_id": {"$eq": primary}})
+            self.assertEqual(options["path"], "content")
+            self.assertIn("text", options["query"])
+            if old_id is None:
+                with self.store.transaction() as db:
+                    old_id = db.memory_search_documents.find_one({"household_id": primary})["publication_id"]
+            return [{"_id": "different-household-publication", "score": 1}, {"_id": old_id, "score": 0.99}]
+
+        fields = index_model("daylily_memory_v1").document["definition"]["fields"]
+        self.assertEqual(fields[0]["type"], "autoEmbed")
+        self.assertIn({"type": "filter", "path": "household_id"}, fields)
+        with patch.object(self.store, "search_memory", side_effect=search):
+            self.assertIn("blue Beetle", self.say("What did I drive as a teenager?"))
+            note = self.client.get(MEMORY).json()["notes"][0]
+            self.client.patch(f"{MEMORY}/{note['id']}", json={
+                "content": "I played the piano at church", "version": note["version"],
+            }).raise_for_status()
+            self.assertTrue(self.say("What did I drive as a teenager?").startswith("I’m not sure"))
+            self.client.put(MEMORY, json={"enabled": False}).raise_for_status()
+            with self.store.transaction() as db:
+                self.assertEqual(db.memory_search_documents.count_documents({"household_id": primary}), 0)
+            self.client.put(MEMORY, json={"enabled": True}).raise_for_status()
+            self.assertTrue(self.say("What did I drive as a teenager?").startswith("I’m not sure"))
+            self.client.put("/api/household/consent", json={"consent": False}).raise_for_status()
+            with self.store.transaction() as db:
+                self.assertEqual(db.memory_search_documents.count_documents({"household_id": primary}), 0)
 
 
 if __name__ == "__main__":

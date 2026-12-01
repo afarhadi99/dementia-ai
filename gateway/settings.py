@@ -13,7 +13,7 @@ from typing import Literal
 LLMProvider = Literal["none", "modal"]
 TTSProvider = Literal["none", "elevenlabs", "piper"]
 STTProvider = Literal["none", "elevenlabs", "local"]
-EmbeddingProvider = Literal["none", "voyage", "local"]
+EmbeddingProvider = Literal["none", "atlas", "voyage", "local"]
 
 DEFAULT_LLM_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 DEFAULT_ELEVENLABS_TTS_MODEL = "eleven_flash_v2_5"
@@ -102,6 +102,7 @@ class EmbeddingSettings:
     voyage_model: str = DEFAULT_VOYAGE_MODEL
     voyage_base_url: str = DEFAULT_VOYAGE_BASE_URL
     local_model: str = DEFAULT_LOCAL_EMBEDDING_MODEL
+    atlas_index: str = "daylily_memory_v1"
     timeout_seconds: float = 4.0
     semantic_weight: float = 0.6
     min_score: float = 0.5
@@ -113,6 +114,8 @@ class EmbeddingSettings:
     @property
     def model_id(self) -> str:
         """Stored beside each vector so a change of provider or model re-embeds notes."""
+        if self.provider == "atlas":
+            return "atlas:voyage-4"
         if self.provider == "voyage":
             return f"voyage:{self.voyage_model}"
         if self.provider == "local":
@@ -209,7 +212,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         timeout_seconds=_number(env, "SPEECH_TIMEOUT_SECONDS", 15.0, 1.0, 60.0),
     )
     voyage_key = _text(env, "VOYAGE_API_KEY")
-    embed_choice = _choice(env, "EMBEDDINGS_PROVIDER", ("auto", "none", "voyage", "local"))
+    embed_choice = _choice(env, "EMBEDDINGS_PROVIDER", ("auto", "none", "atlas", "voyage", "local"))
     if embed_choice == "auto":
         embed_choice = "voyage" if voyage_key else "none"
     if embed_choice == "voyage" and not voyage_key:
@@ -219,12 +222,13 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         raise ConfigurationError("VOYAGE_BASE_URL must be an HTTPS URL.")
     embeddings = EmbeddingSettings(
         provider=embed_choice,  # type: ignore[arg-type]
+        atlas_index=_text(env, "ATLAS_MEMORY_INDEX", "daylily_memory_v1"),
         voyage_api_key=voyage_key,
         voyage_model=_text(env, "VOYAGE_MODEL", DEFAULT_VOYAGE_MODEL),
         voyage_base_url=voyage_base,
         local_model=_text(env, "LOCAL_EMBEDDING_MODEL", DEFAULT_LOCAL_EMBEDDING_MODEL),
         timeout_seconds=_number(env, "EMBEDDINGS_TIMEOUT_SECONDS", 4.0, 0.5, 30.0),
-        semantic_weight=_number(env, "MEMORY_SEMANTIC_WEIGHT", 0.6, 0.0, 1.0),
+        semantic_weight=_number(env, "MEMORY_SEMANTIC_WEIGHT", 0.8 if embed_choice == "atlas" else 0.6, 0.0, 1.0),
         min_score=_number(env, "MEMORY_MIN_SCORE", 0.5, 0.0, 1.0),
         margin=_number(env, "MEMORY_SCORE_MARGIN", 0.08, 0.0, 0.5),
         semantic_floor=_number(env, "MEMORY_SEMANTIC_FLOOR", 0.2, 0.0, 0.95),

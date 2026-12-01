@@ -31,17 +31,19 @@ class PhoneConfig:
 
     @classmethod
     def from_environment(cls):
+        sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+        secret = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+        number = os.getenv("TWILIO_PHONE_NUMBER", "").strip()
         base = os.getenv("PHONE_PUBLIC_BASE_URL", "").strip().rstrip("/")
         outbound = os.getenv("PHONE_OUTBOUND_ENABLED", "").strip() == "1"
+        if not base and sid and secret and number:
+            base = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
         if not base and not outbound:
             return None
         origin = urlsplit(base)
         if (origin.scheme != "https" or not origin.hostname or origin.username is not None
                 or origin.password is not None or origin.path or origin.query or origin.fragment):
             raise ValueError("PHONE_PUBLIC_BASE_URL must be the public HTTPS origin of the gateway.")
-        sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
-        secret = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
-        number = os.getenv("TWILIO_PHONE_NUMBER", "").strip()
         if not re.fullmatch(r"AC[0-9a-fA-F]{32}", sid) or not secret or not E164.fullmatch(number):
             raise ValueError("Set the Twilio account SID, auth token and voice-capable E.164 phone number.")
         allowed = frozenset(value.strip() for value in os.getenv("PHONE_ALLOWED_NUMBERS", "").split(",") if value.strip())

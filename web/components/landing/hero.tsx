@@ -51,17 +51,16 @@ export function Hero() {
           <Petal className="absolute -left-4 top-10 h-28 -rotate-[24deg] text-bloom/25 sm:-left-8 sm:h-36" />
 
           <div className="relative ml-auto w-[88%] overflow-hidden rounded-t-full rounded-b-[2rem] border-[6px] border-card bg-paper-deep shadow-[0_30px_60px_-30px_rgb(23_35_28/0.45)] lg:w-[86%]">
-            <Image src="/maya-in-the-garden.webp" alt="Maya, smiling in a garden, holding a bowl of freshly picked tomatoes"
-              width={960} height={640} preload sizes="(min-width: 1024px) 30rem, 90vw"
-              className="aspect-square h-auto w-full object-cover object-[8%_50%]" />
+            <Image src="/daylily-family-album.webp" alt="An older woman and her granddaughter smile as they leaf through a family photo album"
+              width={1122} height={1402} preload sizes="(min-width: 1024px) 30rem, 90vw"
+              className="aspect-[4/5] h-auto w-full object-cover" />
           </div>
 
           {/* The conversation, set like a page from a letter. */}
           <figcaption
             className="animate-in fade-in slide-in-from-bottom-4 fill-mode-both relative -mt-10 w-[min(94%,22rem)] -rotate-[1.25deg] rounded-2xl border border-border bg-card px-5 pb-5 pt-4 shadow-[0_24px_50px_-28px_rgb(23_35_28/0.5)] delay-200 duration-600 ease-out sm:px-6 lg:absolute lg:bottom-0 lg:left-0 lg:mt-0 lg:w-[20.5rem]">
-            <p className="flex items-center justify-between gap-3 border-b border-dashed border-border pb-3 text-sm font-bold text-muted-foreground">
-              <span>From the sample conversation</span>
-              <span aria-hidden="true" className="font-heading text-base font-normal italic">no. 1</span>
+            <p className="border-b border-dashed border-border pb-3 text-sm font-bold text-muted-foreground">
+              From the sample conversation
             </p>
             <dl className="mt-3 grid gap-3">
               {exchange.map((line, index) => (

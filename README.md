@@ -82,7 +82,7 @@ Copy [.env.example](.env.example) to `.env` for local development. `dev.py` load
 | Database | `MONGODB_URI`, `MONGODB_DATABASE` | Local replica set on port 27017 |
 | Conversation model (Modal Model API) | `MODAL_LLM_URL`, `MODAL_PROXY_TOKEN_ID`, `MODAL_PROXY_TOKEN_SECRET`, `LLM_MODEL` (default `deepseek-ai/DeepSeek-V4.1-Flash`), `LLM_MAX_TOKENS`, `LLM_TIMEOUT_SECONDS`, `LLM_PROVIDER` | Rule-based replies only |
 | Speech | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_TTS_MODEL`, `ELEVENLABS_STT_MODEL`, `VOICE_SPEED` (default `0.9`), `TTS_PROVIDER`, `STT_PROVIDER` | Local Piper and faster-whisper if configured, otherwise captions and typed input |
-| Memory recall by meaning | `VOYAGE_API_KEY`, `VOYAGE_MODEL` (default `voyage-4-lite`), `EMBEDDINGS_PROVIDER`, `MEMORY_MIN_SCORE`, `MEMORY_SCORE_MARGIN`, `MEMORY_SEMANTIC_WEIGHT` | Keyword recall only |
+| Memory recall by meaning | `EMBEDDINGS_PROVIDER=atlas`, `ATLAS_MEMORY_INDEX`, `ATLAS_MEMORY_CREATE_INDEX`. Direct Voyage and local embeddings are also available | Keyword recall only |
 | Sample inference | `MODAL_INFERENCE_URL`, `MODAL_KEY`, `MODAL_SECRET` | Scripted sample with prerecorded clips |
 | Telephone | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `PHONE_PUBLIC_BASE_URL`, `PHONE_ALLOWED_NUMBERS`, `PHONE_OUTBOUND_ENABLED` | No phone line |
 
@@ -95,6 +95,21 @@ Copy [.env.example](.env.example) to `.env` for local development. `dev.py` load
 `render.yaml` deploys one Docker web service. Next.js serves the app on Render's port and proxies `/api` to the gateway on loopback. Set `MONGODB_URI` in the Render dashboard to a MongoDB Atlas connection string, and add the provider secrets above as needed. Atlas clusters, including the free tier, are replica sets and support the gateway's transactions. Allow Render's outbound addresses in the Atlas network access list.
 
 Use `/api/ready` as the Render health check. It checks MongoDB with a bounded, read-only transaction and verifies that an enabled phone worker is running. Run `python -m scripts.smoke_deployment https://dementia-ai.onrender.com` after deploy to check the public demo, MongoDB readiness and access checks with synthetic input.
+
+### MongoDB Atlas Vector Search
+
+The Render blueprint selects Atlas Vector Search with MongoDB-managed Voyage 4 embeddings. It creates the `daylily_memory_v1` index on `memory_search_documents` if the Atlas database role permits search-index management. For a restricted application credential, create the index in Atlas and turn off automatic creation. Use type `vectorSearch` and this definition:
+
+```json
+{
+  "fields": [
+    {"type": "autoEmbed", "modality": "text", "path": "content", "model": "voyage-4", "similarity": "cosine"},
+    {"type": "filter", "path": "household_id"}
+  ]
+}
+```
+
+`/api/health` reports whether the index is queryable. Notes are indexed on demand only during authorized recall with memory enabled. Editing or deleting a note invalidates its indexed version. Turning off memory or profile sharing removes the household’s search documents. Atlas processes the permitted note text and associated recall queries to generate embeddings. Keyword recall remains available while Atlas builds the index or when a search fails. Use a synthetic household to check recall and abstention before a pilot. [MongoDB automated embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/)
 
 ### Verify a telephone pilot
 
