@@ -6,7 +6,7 @@ import hmac
 import json
 import re
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -105,6 +105,7 @@ class VoiceStep:
     response: VoiceResponse | None = None
     row: Document | None = None
     ended_session: str | None = None
+    reminder: tuple[str, str, str] | None = None
 
 
 def spoken_command(value: str) -> str:
@@ -124,16 +125,21 @@ def hangup(message: str | None = None) -> VoiceResponse:
 
 
 def menu(config: PhoneConfig, nonce: str, message: str, *, digits: int, speech: bool = False,
-         before_menu: str | None = None) -> VoiceResponse:
+         before_menu: str | None = None, audio: str | None = None) -> VoiceResponse:
     response = VoiceResponse()
-    if before_menu is not None:
+    if audio and before_menu is not None:
+        response.play(config.url(audio))
+    elif before_menu is not None:
         response.say(before_menu)
     gather = Gather(
         input="speech dtmf" if speech else "dtmf", action=config.url(f"/api/phone/step/{nonce}"),
         method="POST", num_digits=digits, timeout=8, action_on_empty_result=True, language="en-US" if speech else None,
         speech_timeout=SPEECH_PAUSE_SECONDS if speech else None,
     )
-    gather.say(message)
+    if audio and before_menu is None:
+        gather.play(config.url(audio))
+    elif message:
+        gather.say(message)
     response.append(gather)
     response.hangup()
     return response
@@ -275,7 +281,8 @@ def pin_step(db: Transaction, store: HouseholdStore, config: PhoneConfig,
             record_phone_outcome(db, store, row["attempt_id"], row["call_sid"], "failed", config=config)
             return done(db, row, UNAVAILABLE)
         nonce = next_stage(db, row, "reminder_ack")
-        return VoiceStep(response=menu(config, nonce, ACK_MENU, digits=1, speech=True, before_menu=wording))
+        return VoiceStep(response=menu(config, nonce, ACK_MENU, digits=1, speech=True, before_menu=wording),
+                         reminder=(row["attempt_id"], nonce, wording))
 
     if not current["verified"]:
         db.phone_accounts.update_one(
@@ -326,9 +333,11 @@ def outbound_step(db: Transaction, store: HouseholdStore, config: PhoneConfig,
     return done(db, row, "Goodbye.")
 
 
-def phone_participant(db: Transaction, store: HouseholdStore, call_sid: str, binding: str) -> HouseholdIdentity:
+def phone_participant(db: Transaction, store: HouseholdStore, call_sid: str, binding: str, *,
+                      stage: str = "processing", nonce: str | None = None) -> HouseholdIdentity:
     row = call_record(db, call_sid)
-    if (row is None or row["expires_at"] <= now() or row["binding"] != binding or row["stage"] != "processing"
+    if (row is None or row["expires_at"] <= now() or row["binding"] != binding or row["stage"] != stage
+            or (nonce is not None and row["nonce"] != nonce)
             or row["direction"] != "inbound"):
         raise HTTPException(403, "A verified call is required.")
     current = enrollment(db, row)
@@ -395,8 +404,8 @@ def open_turn(store: HouseholdStore, authorize, retriever=None) -> tuple[Househo
     return identity, version, profile, TurnMemory.open(store, authorize, retriever)
 
 
-def finalize_turn(store: HouseholdStore, config: PhoneConfig, authorize, sid: str, session_id: str,
-                  version: str, memory: TurnMemory | None, reply: str) -> VoiceResponse:
+def finalize_turn(store: HouseholdStore, authorize, sid: str, session_id: str,
+                  version: str, memory: TurnMemory | None) -> str:
     with store.transaction(write=True) as db:
         identity = authorize(db)
         current_version, _ = resolved_profile(db, store, identity)
@@ -408,8 +417,26 @@ def finalize_turn(store: HouseholdStore, config: PhoneConfig, authorize, sid: st
         db.phone_voice_calls.update_one(
             {"call_sid": sid}, {"$set": {"session_id": session_id, "silent_turns": 0}, "$inc": {"turns": 1}},
         )
-        nonce = next_stage(db, row, "conversation")
-        return menu(config, nonce, INVALID_XML.sub("", reply), digits=1, speech=True)
+        return next_stage(db, row, "conversation")
+
+
+def allow_reply_audio(store, authorize, nonce, version, memory):
+    with store.transaction() as db:
+        try:
+            identity = authorize(db, stage="conversation", nonce=nonce)
+            current_version, _ = resolved_profile(db, store, identity)
+            if memory:
+                replace(memory, authorize=partial(authorize, stage="conversation", nonce=nonce)).check(db)
+        except (ConversationError, HTTPException):
+            return False
+        return version == current_version
+
+
+def allow_reminder_audio(store, config, sid, attempt, nonce):
+    with store.transaction() as db:
+        row = call_record(db, sid)
+        return bool(row and row["stage"] == "reminder_ack" and row["nonce"] == nonce and row["expires_at"] > now()
+                    and record_phone_outcome(db, store, attempt, sid, "accepted", config=config))
 
 
 def close_turn(store: HouseholdStore, sid: str) -> None:
@@ -426,7 +453,7 @@ async def talk(request: Request, store: HouseholdStore, config: PhoneConfig,
     session_id = row["session_id"]
     owner = f"phone:{incoming.sid}"
     try:
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(13):
             identity, version, profile, memory = await run_in_threadpool(
                 open_turn, store, authorize, getattr(request.app.state, "note_retriever", None))
             if session_id is None:
@@ -436,8 +463,18 @@ async def talk(request: Request, store: HouseholdStore, config: PhoneConfig,
             configured = getattr(request.app.state, "profile_voice", None) or PHONE_PROFILE_PROVIDER
             voice = configured.for_profile(profile, recall, channel="phone", notes=notes, speak=False)
             result = await conversations.turn(session_id, incoming.speech, owner=owner, profile_version=version, provider=voice)
-            return await run_in_threadpool(finalize_turn, store, config, authorize, incoming.sid, session_id,
-                                           version, memory, result.reply)
+            reply = INVALID_XML.sub("", result.reply)
+            nonce = await run_in_threadpool(finalize_turn, store, authorize, incoming.sid, session_id, version, memory)
+            speech = getattr(request.app.state, "phone_audio", None)
+            path = None
+            if speech:
+                allowed = partial(allow_reply_audio, store, authorize, nonce, version, memory)
+                audio = await speech.synthesize(reply)
+                if not await run_in_threadpool(allowed):
+                    return hangup(UNAVAILABLE)
+                if audio:
+                    path = speech.issue(audio, allowed)
+            return menu(config, nonce, "" if path else reply, digits=1, speech=True, audio=path)
     except (ConversationError, HTTPException, TimeoutError):
         if session_id:
             conversations.end_session(session_id, owner=owner)
@@ -480,6 +517,18 @@ def create_phone_voice_router(store: HouseholdStore) -> APIRouter:
             request.app.state.conversations.end_session(step.ended_session, owner=f"phone:{incoming.sid}")
         if step.row is not None:
             return twiml(await talk(request, store, config, incoming, step.row))
+        speech = getattr(request.app.state, "phone_audio", None)
+        if speech and step.reminder:
+            attempt, next_nonce, wording = step.reminder
+            allowed = partial(allow_reminder_audio, store, config, incoming.sid, attempt, next_nonce)
+            if not await run_in_threadpool(allowed):
+                return twiml(hangup(UNAVAILABLE))
+            audio = await speech.synthesize(wording)
+            if not await run_in_threadpool(allowed):
+                return twiml(hangup(UNAVAILABLE))
+            path = speech.issue(audio, allowed) if audio else None
+            if path:
+                return twiml(menu(config, next_nonce, ACK_MENU, digits=1, speech=True, before_menu=wording, audio=path))
         return twiml(step.response or hangup(UNAVAILABLE))
 
     return router

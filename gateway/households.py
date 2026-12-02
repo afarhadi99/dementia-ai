@@ -9,12 +9,12 @@ from typing import Annotated, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from bson.binary import Binary
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from bson.binary import Binary
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 from starlette.requests import ClientDisconnect
@@ -355,6 +355,11 @@ def create_household_router(store: HouseholdStore) -> APIRouter:
     @router.post("/devices/redeem")
     def redeem_pairing(request: Request, response: Response, body: CodeRequest) -> dict:
         return sign_in(request, response, store.redeem_device(request, body.code))
+
+    @router.post("/devices/redeem-mobile")
+    def redeem_mobile(request: Request, body: CodeRequest) -> dict:
+        token, state = store.redeem_device(request, body.code, mobile=True)
+        return {"access_token": token, "household": state}
 
     @router.delete("/devices/{device_id}", status_code=204)
     def revoke_device(request: Request, device_id: str) -> Response:

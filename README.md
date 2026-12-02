@@ -33,6 +33,10 @@ On macOS or Linux, create the environment with `python3.11 -m venv .venv` and us
 
 Set `MONGODB_DATABASE` before launching to choose the database. Family facts and normalized photos are stored in MongoDB, so protect the database with the provider's access controls and encryption at rest. Use a fresh database name for automated or shared-device demonstrations. Run one gateway process per database: writes are serialized inside the process.
 
+## Native companion app
+
+The Expo app lives in [mobile](mobile/PLAN.md). Pair it from **Devices** in the household website to use the same companion, memories, family photos and medication reminders on iOS or Android. The mobile plan includes development build instructions and the physical-device acceptance checks.
+
 ## Try memory across conversations
 
 1. On the person's [household companion](http://127.0.0.1:3000/companion), open **My memories** and turn memory on. Use the person's self-setup login or their paired companion device. Profile sharing must also be on. Caregiver logins and the public June sample have no access to these notes.
@@ -119,6 +123,8 @@ The Render blueprint selects Atlas Vector Search with MongoDB-managed Voyage 4 e
 4. Make sure personal wording follows both the acceptance prompt and PIN. Confirm that a wrong PIN or voicemail hears only generic prompts. Acknowledge once and check Today. Exercise pause and opt-out with another synthetic schedule before involving a household.
 
 [Twilio incoming-call setup](https://www.twilio.com/docs/voice/quickstart/server) · [Render free-instance limits](https://render.com/docs/free)
+
+For the Modal phone voice, deploy `inference/phone_speech.py` to Modal and set `MODAL_PHONE_TTS_URL` to its proxy-authenticated speech endpoint on Render. Use `MODAL_PHONE_TTS_KEY` and `MODAL_PHONE_TTS_SECRET` if the speech endpoint uses another Modal token. Modal receives only the text to speak after verification, including approved reminder wording. Twilio plays the WAV through a short-lived, revalidated media URL. Generic verification prompts and speech-service fallback use Twilio’s voice. Twilio Gather still transcribes the caller. [Twilio Play](https://www.twilio.com/docs/voice/twiml/play)
 
 ## Use Modal
 

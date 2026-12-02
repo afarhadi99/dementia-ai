@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Daylily",
+    "slug": "daylily-companion",
+    "scheme": "daylily",
+    "version": "0.1.0",
+    "icon": "./assets/icon.png",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "ios": { "bundleIdentifier": "org.daylily.companion", "supportsTablet": true },
+    "android": { "package": "org.daylily.companion" },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      ["expo-audio", {
+        "microphonePermission": "Daylily uses your microphone only when you choose to record a message.",
+        "enableBackgroundPlayback": false,
+        "enableBackgroundRecording": false
+      }]
+    ]
+  }
+}

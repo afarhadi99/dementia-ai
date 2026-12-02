@@ -40,6 +40,7 @@ from .llm import create_companion_model
 from .medications import create_medication_router
 from .memory_retrieval import NoteRetriever
 from .personal_memory import TurnMemory, memory_router
+from .phone_audio import PhoneAudio, phone_audio_router
 from .phone_config import PhoneConfig
 from .phone_dispatch import create_phone_status_router, run_phone_dispatch
 from .phone_settings import create_phone_settings_router
@@ -193,6 +194,8 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
         )
         logger.info("Providers: %s", settings.describe())
         async with AsyncExitStack() as resources:
+            phone_audio_client = await resources.enter_async_context(httpx.AsyncClient(trust_env=False))
+            application.state.phone_audio = PhoneAudio.from_environment(phone_audio_client)
             resources.push_async_callback(speech.aclose)
             if model is not None:
                 resources.push_async_callback(model.aclose)
@@ -241,6 +244,7 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
     application.include_router(create_reminder_audio_router(store))
     application.include_router(create_phone_settings_router(store))
     application.include_router(create_phone_voice_router(store))
+    application.include_router(phone_audio_router())
     application.include_router(create_phone_status_router(store))
 
     @application.exception_handler(ConversationError)
@@ -260,7 +264,8 @@ def create_app(provider: TurnProvider | None = None, household_store: HouseholdS
         return {
             "status": "ok",
             "providers": providers,
-            "phone": {"inbound_configured": phone is not None, "outbound_enabled": bool(phone and phone.outbound_enabled)},
+            "phone": {"inbound_configured": phone is not None, "outbound_enabled": bool(phone and phone.outbound_enabled),
+                      "tts": "modal" if getattr(request.app.state, "phone_audio", None) else "twilio"},
         }
 
     @application.get("/api/ready", include_in_schema=False)

@@ -312,18 +312,35 @@ class HouseholdStore:
             if membership:
                 return HouseholdIdentity(membership["household_id"], membership["role"], digest,
                                          membership["account_id"])
-        device = db.devices.find_one({"token_hash": digest, "expires_at": {"$gt": now()}}, ["household_id"])
+        device = db.devices.find_one(
+            {"token_hash": digest, "expires_at": {"$gt": now()}, "transport": {"$ne": "mobile"}}, ["household_id"],
+        )
+        return HouseholdIdentity(device["household_id"], "device", digest) if device else None
+
+    @staticmethod
+    def mobile_digest(request: Request) -> str | None:
+        scheme, _, value = request.headers.get("authorization", "").partition(" ")
+        return token_hash(value) if scheme.lower() == "bearer" else None
+
+    def request_identity(self, db: Transaction, request: Request) -> HouseholdIdentity | None:
+        if "authorization" not in request.headers:
+            return self._identity(db, token_hash(request.cookies.get(COOKIE_NAME)))
+        digest = self.mobile_digest(request)
+        if digest is None:
+            return None
+        device = db.devices.find_one(
+            {"token_hash": digest, "expires_at": {"$gt": now()}, "transport": "mobile"}, ["household_id"],
+        )
         return HouseholdIdentity(device["household_id"], "device", digest) if device else None
 
     def resolve_request(self, request: Request) -> HouseholdIdentity | None:
-        digest = token_hash(request.cookies.get(COOKIE_NAME))
-        if digest is None:
+        if not (request.cookies.get(COOKIE_NAME) or self.mobile_digest(request)):
             return None
         with self.transaction() as db:
-            return self._identity(db, digest)
+            return self.request_identity(db, request)
 
     def authorize(self, db: Transaction, request: Request, *roles: str) -> HouseholdIdentity:
-        identity = self._identity(db, token_hash(request.cookies.get(COOKIE_NAME)))
+        identity = self.request_identity(db, request)
         if identity is None:
             raise HTTPException(401, "Please sign in or pair this device.")
         if roles and identity.role not in roles:
@@ -340,7 +357,12 @@ class HouseholdStore:
 
     def conversation_profile(self, identity: HouseholdIdentity) -> dict | None:
         with self.transaction() as db:
-            current = self._identity(db, identity.token_hash)
+            if identity.role == "device":
+                device = db.devices.find_one({"token_hash": identity.token_hash, "expires_at": {"$gt": now()}},
+                                             ["household_id"])
+                current = HouseholdIdentity(device["household_id"], "device", identity.token_hash) if device else None
+            else:
+                current = self._identity(db, identity.token_hash)
             if current != identity:
                 return None
             return self.shared_conversation_record(db, identity.household_id)
@@ -420,10 +442,15 @@ class HouseholdStore:
 
     @staticmethod
     def forget_credential(db: Transaction, request: Request) -> None:
+        if "authorization" in request.headers:
+            digest = HouseholdStore.mobile_digest(request)
+            if digest:
+                db.devices.delete_one({"token_hash": digest, "transport": "mobile"})
+            return
         digest = token_hash(request.cookies.get(COOKIE_NAME))
         if digest:
             db.account_sessions.delete_many({"token_hash": digest})
-            db.devices.delete_many({"token_hash": digest})
+            db.devices.delete_many({"token_hash": digest, "transport": {"$ne": "mobile"}})
 
     def issue_account_session(self, db: Transaction, request: Request, account_id: str) -> tuple[str, dict]:
         self.forget_credential(db, request)
@@ -523,19 +550,21 @@ class HouseholdStore:
             raise HTTPException(422, "That code is invalid, expired, or already used.")
         return row
 
-    def redeem_device(self, request: Request, code: str) -> tuple[str, dict]:
+    def redeem_device(self, request: Request, code: str, *, mobile: bool = False) -> tuple[str, dict]:
         with self.transaction(write=True) as db:
             grant = self.find_code(db, code, "pairing")
             db.devices.delete_many({"expires_at": {"$lte": now()}})
             count = db.devices.count_documents({"household_id": grant["household_id"]})
             require_available(count, MAX_DEVICES, "Revoke a device before pairing another.")
-            self.forget_credential(db, request)
+            if not mobile:
+                self.forget_credential(db, request)
             token = secrets.token_urlsafe(32)
             digest = token_hash(token)
             db.devices.insert_one({
                 "id": uuid4().hex, "household_id": grant["household_id"], "label": grant["label"],
                 "token_hash": digest, "issued_by": grant["issued_by"], "created_at": now(),
                 "expires_at": now() + DEVICE_SESSION_SECONDS,
+                "transport": "mobile" if mobile else "browser",
             })
             db.codes.delete_one({"id": grant["id"]})
             identity = HouseholdIdentity(grant["household_id"], "device", digest)

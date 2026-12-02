@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from gateway.app import create_app
 from gateway.household_store import COOKIE_NAME, PAIRING_SECONDS, token_hash
 from gateway.households import (
     MAX_JSON_BYTES,
@@ -14,6 +15,7 @@ from gateway.households import (
     HouseholdStore,
     create_household_router,
 )
+from gateway.providers import DemoProvider
 from gateway.testing import reopened, temporary_store
 
 PREFIX = "/api/household"
@@ -75,6 +77,44 @@ class HouseholdApiTest(unittest.TestCase):
     def identity(self, client: TestClient):
         cookie = f"{COOKIE_NAME}={client.cookies.get(COOKIE_NAME)}".encode("ascii")
         return self.store.resolve_request(Request({"type": "http", "headers": [(b"cookie", cookie)]}))
+
+    def test_mobile_pairing_shares_companion_apis_and_can_be_revoked(self):
+        application = create_app(DemoProvider(), self.store)
+        with TestClient(application, headers=MUTATION) as owner:
+            self.register(owner, consent=True)
+            person = self.add_family(owner)
+            photo_url = f"{PREFIX}/family/{person['id']}/photo"
+            owner.put(photo_url, content=photo_bytes(), headers={"Content-Type": "image/jpeg"}).raise_for_status()
+            code = owner.post(f"{PREFIX}/devices/pairing", json={"label": "Daylily mobile"}).json()["code"]
+            with TestClient(application, headers=MUTATION) as mobile:
+                redeemed = mobile.post(f"{PREFIX}/devices/redeem-mobile", json={"code": code})
+                self.assertEqual(redeemed.status_code, 200, redeemed.text)
+                self.assertEqual(redeemed.headers["cache-control"], "no-store")
+                self.assertNotIn("set-cookie", redeemed.headers)
+                self.assertEqual(mobile.post(f"{PREFIX}/devices/redeem", json={"code": code}).status_code, 422)
+                token = redeemed.json()["access_token"]
+                mobile.cookies.set(COOKIE_NAME, token)
+                self.assertEqual(mobile.get(f"{PREFIX}/state").status_code, 401)
+                mobile.cookies.clear()
+                mobile.headers["Authorization"] = "Bearer " + owner.cookies[COOKIE_NAME]
+                self.assertEqual(mobile.get(f"{PREFIX}/state").status_code, 401)
+
+                mobile.headers["Authorization"] = "Bearer " + token
+                self.assertEqual(mobile.get(f"{PREFIX}/state").json()["role"], "device")
+                self.assertEqual(mobile.get(photo_url).status_code, 200)
+                self.assertEqual(mobile.get(f"{PREFIX}/medications/today").status_code, 200)
+                self.assertEqual(mobile.patch(f"{PREFIX}/profile", json={"preferred_name": "Other"}).status_code, 403)
+                mobile.put(f"{PREFIX}/memory", json={"enabled": True}).raise_for_status()
+                session_id = mobile.post("/api/companion/session").json()["session_id"]
+                turn = mobile.post("/api/companion/turn", files={
+                    "session_id": (None, session_id), "text": (None, "Who is Maya?"),
+                })
+                self.assertEqual(turn.json()["reply"], "Maya is your granddaughter.")
+
+                device_id = owner.get(f"{PREFIX}/state").json()["devices"][0]["id"]
+                owner.delete(f"{PREFIX}/devices/{device_id}").raise_for_status()
+                self.assertEqual(mobile.get(f"{PREFIX}/state").status_code, 401)
+                self.assertEqual(mobile.post("/api/companion/session").status_code, 401)
 
     def test_self_and_assisted_setup_persist_across_app_restart(self):
         owner, helper = self.client(), self.client()

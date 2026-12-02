@@ -3,10 +3,12 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
+import httpx
 from fastapi.testclient import TestClient
 from twilio.request_validator import RequestValidator
 
 from gateway.app import create_app
+from gateway.phone_audio import PhoneAudio
 from gateway.phone_config import PhoneConfig
 from gateway.testing import temporary_store
 
@@ -132,6 +134,36 @@ class PhoneVoiceTest(unittest.TestCase):
         second = self.speech(first, call, "What do I grow in my garden?")
         self.assertIn("basil", second.text)
         self.assert_generic_hangup(self.speech(second, call, "Goodbye"))
+
+    def test_verified_reply_can_play_modal_audio_and_rechecks_sharing_before_each_fetch(self):
+        self.configure_phone()
+        wave = b"RIFF" + b"\x00" * 4 + b"WAVE" + b"\x00" * 64
+        heard = []
+
+        def synthesize(request):
+            self.assertEqual(request.headers["Modal-Key"], "fixture-key")
+            heard.append(request.content)
+            return httpx.Response(200, content=wave, headers={"Content-Type": "audio/wav"})
+
+        self.app.state.phone_audio = PhoneAudio(
+            "https://speech.example.test", "fixture-key", "fixture-secret",
+            httpx.AsyncClient(transport=httpx.MockTransport(synthesize)),
+        )
+        call = self.inbound()
+        entry = self.post("/api/phone/incoming", call)
+        self.assertNotIn("<Play>", entry.text)
+        proof = self.post_pin(entry, call)
+        first = self.speech(proof, call, "Who is Maya?")
+        media = ElementTree.fromstring(first.content).findtext("Gather/Play")
+        self.assertTrue(media and media.startswith(PUBLIC_BASE + "/api/phone/audio/"))
+        self.assertNotIn("Maya", first.text)
+        self.assertIn(b"Maya is your granddaughter", heard[0])
+        path = urlsplit(media).path
+        playback = self.client.get(path)
+        self.assertEqual(playback.content, wave)
+        self.assertIn("no-store", playback.headers["cache-control"])
+        self.client.put("/api/household/consent", json={"consent": False}, headers=CSRF).raise_for_status()
+        self.assertEqual(self.client.get(path).status_code, 404)
 
     def test_paired_call_consent_requires_pin_and_explicit_opt_in(self):
         self.configure_phone(requests_calls=True)

@@ -22,6 +22,8 @@ services:
         sync: false
       - key: LLM_MODEL
         value: deepseek-ai/DeepSeek-V4.1-Flash
+      - key: MODAL_PHONE_TTS_URL
+        value: https://afarhadi99--daylily-phone-speech.us-east.modal.run
       - key: EMBEDDINGS_PROVIDER
         value: atlas
       - key: ATLAS_MEMORY_CREATE_INDEX

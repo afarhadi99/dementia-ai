@@ -21,7 +21,7 @@ Plan for an English-language, US family pilot with one full-stack engineer and p
 | Inference | Modal Model API, ElevenLabs speech options, Voyage or local embeddings | The same companion response logic handles browser and phone turns. The browser sends a short recording or text and receives a complete reply |
 | Durable state | MongoDB replica set or Atlas, with native Atlas Vector Search when enabled | Transactional household membership, sharing, photos, versioned notes, reminder schedules, and call outcomes. Atlas manages embeddings in a separate versioned search collection |
 | Scheduled jobs | Optional loop in the gateway, with MongoDB dispatch claims | Claim each current, consented reminder once and reconcile signed callbacks. The hosted pilot needs an always-on process |
-| Telephone | Twilio Programmable Voice with Gather and Say | Keypad verification, spoken inbound turns, opt-in outbound reminders, and signed status callbacks |
+| Telephone | Twilio Programmable Voice with Gather and Modal speech synthesis | Keypad verification, spoken inbound turns, opt-in outbound reminders, and signed status callbacks. Twilio provides generic prompts and transcription |
 
 The current Render service runs the public preview. Reliable scheduled calls require an always-on instance because the scheduler must run when browsers are closed. MongoDB stores durable state independently of the web service. A portable container preserves the option to move the app to Railway. [Render free-instance limits](https://render.com/docs/free) · [Render background workers](https://render.com/docs/background-workers)
 
