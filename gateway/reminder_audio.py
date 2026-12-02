@@ -29,7 +29,7 @@ def create_reminder_audio_router(store: HouseholdStore) -> APIRouter:
     async def read_aloud(occurrence_id: str, request: Request):
         reminder = await run_in_threadpool(read_delivered_speech, store, request, occurrence_id)
         speech = getattr(request.app.state, "speech", None)
-        if speech is not None and speech.tts_provider == "elevenlabs":
+        if speech is not None and speech.tts_provider in {"elevenlabs", "modal"}:
             # The approved wording is spoken verbatim; nothing else about the schedule is sent.
             spoken = await speech.synthesize(reminder.wording)
         else:

@@ -1,7 +1,12 @@
 import unittest
 
 from gateway.conversation import AudioInput
-from gateway.profile_voice import MEDICATION_REPLY, ProfileVoiceProvider, VoicePerson, VoiceProfile
+from gateway.profile_voice import (
+    MEDICATION_REPLY,
+    ProfileVoiceProvider,
+    VoicePerson,
+    VoiceProfile,
+)
 
 PROFILE = VoiceProfile("Robin", (VoicePerson("Maya", "granddaughter"),), contacts=(VoicePerson("Ana", "daughter"),))
 
@@ -96,6 +101,15 @@ class ProviderWiringTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(call_turn.action)
         self.assertIn("hang up and call Ana", call_turn.reply)
         self.assertEqual(len(speech.spoken), 1)
+
+    async def test_modal_speech_enables_microphone_and_spoken_reply(self):
+        speech = FakeSpeech()
+        speech.stt_provider = speech.tts_provider = "modal"
+        voice = ProfileVoiceProvider(speech=speech)
+        self.assertTrue(voice.audio_input)
+        turn = await voice.respond(AudioInput(b"clip", "audio/mp4"), [], profile=PROFILE)
+        self.assertEqual(turn.transcript, "Tell me something nice")
+        self.assertEqual(speech.spoken, [turn.reply])
 
 
 if __name__ == "__main__":

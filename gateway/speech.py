@@ -8,6 +8,7 @@ Providers come from `SpeechSettings`:
 - TTS "piper": local Piper voice (`profile_tts`) -> audio/wav
 - STT "elevenlabs": POST {base}/v1/speech-to-text (multipart) -> JSON {"text": ...}
 - STT "local": local faster-whisper model (`local_speech`)
+- Modal: proxy-authenticated audio input and WAV synthesis
 """
 
 import asyncio
@@ -72,7 +73,7 @@ class SpeechService:
         self.tts_provider: str = settings.tts_provider
         self.stt_provider: str = settings.stt_provider
         self.audio_input: bool = settings.stt_provider != "none"
-        uses_http = "elevenlabs" in (settings.tts_provider, settings.stt_provider)
+        uses_http = bool({"elevenlabs", "modal"} & {settings.tts_provider, settings.stt_provider})
         self._owns_client = client is None and uses_http
         if client is None and uses_http:
             client = httpx.AsyncClient(
@@ -93,6 +94,8 @@ class SpeechService:
             text = await self._transcribe_local(audio)
         elif provider == "elevenlabs":
             text = await self._transcribe_elevenlabs(audio)
+        elif provider == "modal":
+            text = await self._transcribe_modal(audio)
         else:
             logger.warning("Unknown speech-to-text provider configured")
             raise ConversationError(503, MIC_UNAVAILABLE)
@@ -102,6 +105,31 @@ class SpeechService:
         if len(text) > MAX_TEXT_LENGTH:
             raise ConversationError(422, TOO_LONG)
         return text
+
+    def _modal_headers(self) -> dict[str, str]:
+        return {"Modal-Key": self._settings.modal_key, "Modal-Secret": self._settings.modal_secret}
+
+    async def _transcribe_modal(self, audio: AudioInput) -> str:
+        media_type = _base_media_type(audio.media_type) or "application/octet-stream"
+        try:
+            body = await self._post(
+                self._settings.modal_stt_url, MAX_STT_RESPONSE_BYTES,
+                headers={**self._modal_headers(), "Content-Type": media_type},
+                content=audio.data,
+            )
+            payload = json.loads(body)
+            transcript = payload.get("text") if isinstance(payload, dict) else None
+            if not isinstance(transcript, str):
+                raise _ProviderFailure("missing text")
+            return transcript
+        except (httpx.HTTPError, _ProviderFailure, ValueError) as error:
+            logger.warning("Modal transcription failed (%s)", _describe(error))
+            if isinstance(error, _ProviderFailure):
+                if error.status == 413:
+                    raise ConversationError(413, "Try a recording under one minute.") from None
+                if error.status in {400, 415, 422}:
+                    raise ConversationError(422, NO_SPEECH) from None
+            raise ConversationError(503, MIC_UNAVAILABLE) from None
 
     async def _transcribe_local(self, audio: AudioInput) -> str:
         try:
@@ -154,12 +182,23 @@ class SpeechService:
                 return await self._synthesize_elevenlabs(text)
             if self.tts_provider == "piper":
                 return await self._synthesize_piper(text)
+            if self.tts_provider == "modal":
+                return await self._synthesize_modal(text)
             logger.warning("Unknown text-to-speech provider configured")
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - optional voice; keep the caption.
             logger.warning("Speech synthesis failed (%s)", _describe(error))
         return None
+
+    async def _synthesize_modal(self, text: str) -> tuple[bytes, str] | None:
+        audio = await self._post(
+            self._settings.modal_tts_url, MAX_TTS_RESPONSE_BYTES,
+            headers={**self._modal_headers(), "accept": "audio/wav"}, json={"text": text}, expect_audio=True,
+        )
+        if len(audio) <= 44 or audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+            raise _ProviderFailure("invalid WAV audio")
+        return audio, "audio/wav"
 
     async def _synthesize_piper(self, text: str) -> tuple[bytes, str] | None:
         audio = await asyncio.to_thread(
@@ -188,12 +227,14 @@ class SpeechService:
 
     # Shared HTTP
 
-    async def _post(self, url: str, limit: int, *, expect_audio: bool = False, **kwargs) -> bytes:
+    async def _post(self, url: str, limit: int, *, expect_audio: bool = False,
+                    headers: dict[str, str] | None = None, **kwargs) -> bytes:
         if self._client is None:
             raise _ProviderFailure("no HTTP client")
-        headers = {"xi-api-key": self._settings.elevenlabs_api_key}
-        if expect_audio:
-            headers["accept"] = "audio/mpeg"
+        if headers is None:
+            headers = {"xi-api-key": self._settings.elevenlabs_api_key}
+            if expect_audio:
+                headers["accept"] = "audio/mpeg"
         async with self._client.stream("POST", url, headers=headers, **kwargs) as response:
             # Redirects are never followed: the key must only reach the configured host.
             if not response.is_success:

@@ -1,13 +1,19 @@
-"""SpeechService: ElevenLabs contracts via httpx.MockTransport, local providers via patches. No network."""
+"""Speech service provider contracts without network access."""
 
 import json
 import unittest
+from typing import ClassVar
 from unittest.mock import patch
 
 import httpx
 
-from gateway.conversation import MAX_TEXT_LENGTH, NO_SPEECH, AudioInput, ConversationError
-from gateway.settings import SpeechSettings
+from gateway.conversation import (
+    MAX_TEXT_LENGTH,
+    NO_SPEECH,
+    AudioInput,
+    ConversationError,
+)
+from gateway.settings import ConfigurationError, SpeechSettings, load_settings
 from gateway.speech import MAX_TTS_RESPONSE_BYTES, SpeechService, create_speech_service
 
 KEY = "synthetic-test-key"
@@ -15,11 +21,11 @@ CLIP = AudioInput(b"synthetic webm bytes", "audio/webm;codecs=opus")
 
 
 def eleven(**overrides) -> SpeechSettings:
-    values = dict(
-        tts_provider="elevenlabs", stt_provider="elevenlabs", elevenlabs_api_key=KEY,
-        elevenlabs_voice_id="voice/Id 1", elevenlabs_tts_model="eleven_flash_v2_5",
-        elevenlabs_stt_model="scribe_v2", voice_speed=0.85,
-    )
+    values = {
+        "tts_provider": "elevenlabs", "stt_provider": "elevenlabs", "elevenlabs_api_key": KEY,
+        "elevenlabs_voice_id": "voice/Id 1", "elevenlabs_tts_model": "eleven_flash_v2_5",
+        "elevenlabs_stt_model": "scribe_v2", "voice_speed": 0.85,
+    }
     values.update(overrides)
     return SpeechSettings(**values)
 
@@ -72,7 +78,9 @@ class ElevenLabsSynthesisTest(SpeechTestCase):
     async def test_failures_return_none(self):
         for status in (301, 401, 422, 429, 500, 503):
             with self.subTest(status=status):
-                speech = self.service(lambda r: httpx.Response(status, headers={"location": "https://elsewhere.test/"}))
+                speech = self.service(
+                    lambda r, status=status: httpx.Response(status, headers={"location": "https://elsewhere.test/"}),
+                )
                 self.assertIsNone(await speech.synthesize("Hello"))
                 self.assertEqual(len(self.requests), 1)  # no redirect followed
 
@@ -209,6 +217,72 @@ class DisabledProvidersTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(shared.aclose)
         await SpeechService(eleven(), shared).aclose()
         self.assertFalse(shared.is_closed)
+
+
+class ModalSpeechTest(SpeechTestCase):
+    env: ClassVar[dict[str, str]] = {
+        "LLM_PROVIDER": "none",
+        "MODAL_STT_URL": "https://whisper.example.test/transcribe",
+        "MODAL_TTS_URL": "https://piper.example.test/speak",
+        "MODAL_PROXY_TOKEN_ID": "synthetic-modal-key",
+        "MODAL_PROXY_TOKEN_SECRET": "synthetic-modal-secret",
+    }
+
+    async def test_expo_recording_and_wav_contract(self):
+        wav = b"RIFF\x40\x00\x00\x00WAVE" + bytes(65)
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "whisper.example.test":
+                return httpx.Response(200, json={"text": "  Who is Maya?  "})
+            return httpx.Response(200, content=wav, headers={"Content-Type": "audio/wav"})
+
+        speech = self.service(respond, load_settings(self.env).speech)
+        clip = AudioInput(b"Expo AAC recording", "audio/mp4")
+        self.assertTrue(speech.audio_input)
+        self.assertEqual(await speech.transcribe(clip), "Who is Maya?")
+        self.assertEqual(await speech.synthesize("  Maya is your granddaughter. "), (wav, "audio/wav"))
+        stt, tts = self.requests
+        self.assertEqual((str(stt.url), str(tts.url)), (self.env["MODAL_STT_URL"], self.env["MODAL_TTS_URL"]))
+        self.assertEqual(stt.content, clip.data)
+        self.assertEqual(stt.headers["content-type"], "audio/mp4")
+        self.assertEqual(tts.headers["accept"], "audio/wav")
+        self.assertEqual(json.loads(tts.content), {"text": "Maya is your granddaughter."})
+        for request in self.requests:
+            self.assertEqual(request.headers["modal-key"], self.env["MODAL_PROXY_TOKEN_ID"])
+            self.assertEqual(request.headers["modal-secret"], self.env["MODAL_PROXY_TOKEN_SECRET"])
+            self.assertNotIn("xi-api-key", request.headers)
+
+    async def test_provider_rejection_preserves_typed_and_caption_paths(self):
+        settings = load_settings(self.env).speech
+        for status, expected in (
+            (422, (422, NO_SPEECH)),
+            (413, (413, "Try a recording under one minute.")),
+            (401, (503, "Microphone input is unavailable right now. You can type your message.")),
+        ):
+            with self.subTest(status=status):
+                speech = self.service(lambda r, status=status: httpx.Response(status), settings)
+                with self.assertRaises(ConversationError) as caught:
+                    await speech.transcribe(CLIP)
+                self.assertEqual((caught.exception.status_code, caught.exception.detail), expected)
+        speech = self.service(
+            lambda r: httpx.Response(200, content=bytes(96), headers={"Content-Type": "audio/wav"}),
+            settings,
+        )
+        self.assertIsNone(await speech.synthesize("The caption is still available."))
+
+    def test_settings_require_https_and_full_credentials(self):
+        settings = load_settings({
+            **self.env,
+            "MODAL_SPEECH_KEY": "dedicated-key",
+            "MODAL_SPEECH_SECRET": "dedicated-secret",
+        }).speech
+        self.assertEqual((settings.stt_provider, settings.tts_provider), ("modal", "modal"))
+        self.assertEqual((settings.modal_key, settings.modal_secret), ("dedicated-key", "dedicated-secret"))
+        self.assertNotIn("dedicated-secret", repr(settings))
+        with self.assertRaisesRegex(ConfigurationError, "proxy credentials"):
+            load_settings({**self.env, "MODAL_SPEECH_KEY": "incomplete"})
+        with self.assertRaisesRegex(ConfigurationError, "HTTPS"):
+            load_settings({**self.env, "MODAL_STT_URL": "http://whisper.example.test"})
 
 
 class LocalProvidersTest(unittest.IsolatedAsyncioTestCase):

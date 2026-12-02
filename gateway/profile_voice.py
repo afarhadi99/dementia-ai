@@ -9,8 +9,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from .help_requests import Channel, help_kind, help_reply
-from .llm import CompanionContext, CompanionModel
 from .conversation import (
     MAX_TEXT_LENGTH,
     NO_SPEECH,
@@ -20,6 +18,8 @@ from .conversation import (
     TurnProvider,
     TurnResult,
 )
+from .help_requests import Channel, help_kind, help_reply
+from .llm import CompanionContext, CompanionModel
 
 MEDICATION_REPLY = (
     "Please check with your caregiver or pharmacist. "
@@ -147,9 +147,9 @@ def profile_reply(text: str, profile: VoiceProfile, history: list[Message]) -> s
 class ProfileVoiceProvider:
     """Process typed or recorded turns for a household's shared profile.
 
-    Speech uses ElevenLabs when the configured SpeechService selects it, and the optional local
-    Piper and faster-whisper models otherwise. The conversation model, when configured, only
-    answers open conversation that the rule-based replies cannot.
+    The shared speech service handles hosted voice, with local Piper and faster-whisper
+    supported for development. The conversation model only answers open conversation
+    that the rule-based replies cannot.
     """
 
     def __init__(self, *, asr_path: str = "", voice_path: str = "", speech: "SpeechService | None" = None,
@@ -158,8 +158,8 @@ class ProfileVoiceProvider:
         self._voice_path = voice_path
         self._speech = speech
         self._model = model
-        self._cloud_stt = speech is not None and speech.stt_provider == "elevenlabs"
-        self._cloud_tts = speech is not None and speech.tts_provider == "elevenlabs"
+        self._cloud_stt = speech is not None and speech.stt_provider in {"elevenlabs", "modal"}
+        self._cloud_tts = speech is not None and speech.tts_provider in {"elevenlabs", "modal"}
         self.audio_input = self._cloud_stt or bool(asr_path)
 
     def for_profile(self, profile: VoiceProfile, memory_reply: MemoryReply | None = None, *,

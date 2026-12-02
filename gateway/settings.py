@@ -9,10 +9,11 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
+from urllib.parse import urlsplit
 
 LLMProvider = Literal["none", "modal"]
-TTSProvider = Literal["none", "elevenlabs", "piper"]
-STTProvider = Literal["none", "elevenlabs", "local"]
+TTSProvider = Literal["none", "elevenlabs", "piper", "modal"]
+STTProvider = Literal["none", "elevenlabs", "local", "modal"]
 EmbeddingProvider = Literal["none", "atlas", "voyage", "local"]
 
 DEFAULT_LLM_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
@@ -52,6 +53,21 @@ def _number(env: Mapping[str, str], name: str, default: float, low: float, high:
     return value
 
 
+def _speech_endpoint(env: Mapping[str, str], name: str) -> str:
+    value = _text(env, name)
+    if value:
+        try:
+            parts = urlsplit(value)
+            valid = parts.scheme == "https" and parts.hostname and not (
+                parts.username or parts.password or parts.query or parts.fragment
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ConfigurationError(f"{name} must be an HTTPS endpoint URL.")
+    return value
+
+
 @dataclass(frozen=True)
 class LLMSettings:
     """Open conversation turns. Rule-based replies (help, medicine, confirmed facts, memory
@@ -87,6 +103,10 @@ class SpeechSettings:
     # 1.0 is the provider's normal pace. The plan asks for a slower, adjustable voice.
     voice_speed: float = 0.9
     timeout_seconds: float = 15.0
+    modal_stt_url: str = ""
+    modal_tts_url: str = ""
+    modal_key: str = field(default="", repr=False)
+    modal_secret: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -177,22 +197,31 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     eleven_voice = _text(env, "ELEVENLABS_VOICE_ID")
     piper = _text(env, "PIPER_VOICE_PATH")
     local_asr = _text(env, "DEMO_ASR_PATH") or _text(env, "LOCAL_ASR_PATH")
+    modal_stt = _speech_endpoint(env, "MODAL_STT_URL")
+    modal_tts = _speech_endpoint(env, "MODAL_TTS_URL")
+    speech_key = _text(env, "MODAL_SPEECH_KEY")
+    speech_secret = _text(env, "MODAL_SPEECH_SECRET")
+    if not (speech_key or speech_secret):
+        speech_key, speech_secret = token_id, token_secret
 
-    tts_choice = _choice(env, "TTS_PROVIDER", ("auto", "none", "elevenlabs", "piper"))
+    tts_choice = _choice(env, "TTS_PROVIDER", ("auto", "none", "elevenlabs", "piper", "modal"))
     if tts_choice == "auto":
-        tts_choice = "elevenlabs" if eleven_key and eleven_voice else "piper" if piper else "none"
+        tts_choice = "modal" if modal_tts else ("elevenlabs" if eleven_key and eleven_voice else "piper" if piper else "none")
     if tts_choice == "elevenlabs" and not (eleven_key and eleven_voice):
         raise ConfigurationError("TTS_PROVIDER=elevenlabs needs ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID.")
     if tts_choice == "piper" and not piper:
         raise ConfigurationError("TTS_PROVIDER=piper needs PIPER_VOICE_PATH.")
 
-    stt_choice = _choice(env, "STT_PROVIDER", ("auto", "none", "elevenlabs", "local"))
+    stt_choice = _choice(env, "STT_PROVIDER", ("auto", "none", "elevenlabs", "local", "modal"))
     if stt_choice == "auto":
-        stt_choice = "elevenlabs" if eleven_key else "local" if local_asr else "none"
+        stt_choice = "modal" if modal_stt else ("elevenlabs" if eleven_key else "local" if local_asr else "none")
     if stt_choice == "elevenlabs" and not eleven_key:
         raise ConfigurationError("STT_PROVIDER=elevenlabs needs ELEVENLABS_API_KEY.")
     if stt_choice == "local" and not local_asr:
         raise ConfigurationError("STT_PROVIDER=local needs DEMO_ASR_PATH (a local faster-whisper model folder).")
+    for provider, endpoint, name in ((stt_choice, modal_stt, "MODAL_STT_URL"), (tts_choice, modal_tts, "MODAL_TTS_URL")):
+        if provider == "modal" and not (endpoint and speech_key and speech_secret):
+            raise ConfigurationError(f"Modal speech needs {name} and Modal proxy credentials.")
 
     base_url = _text(env, "ELEVENLABS_BASE_URL", DEFAULT_ELEVENLABS_BASE_URL).rstrip("/")
     if not base_url.startswith("https://"):
@@ -210,6 +239,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         local_asr_path=local_asr,
         voice_speed=_number(env, "VOICE_SPEED", 0.9, 0.7, 1.2),
         timeout_seconds=_number(env, "SPEECH_TIMEOUT_SECONDS", 15.0, 1.0, 60.0),
+        modal_stt_url=modal_stt,
+        modal_tts_url=modal_tts,
+        modal_key=speech_key,
+        modal_secret=speech_secret,
     )
     voyage_key = _text(env, "VOYAGE_API_KEY")
     embed_choice = _choice(env, "EMBEDDINGS_PROVIDER", ("auto", "none", "atlas", "voyage", "local"))

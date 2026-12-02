@@ -22,6 +22,14 @@ services:
         sync: false
       - key: LLM_MODEL
         value: deepseek-ai/DeepSeek-V4.1-Flash
+      - key: STT_PROVIDER
+        value: modal
+      - key: TTS_PROVIDER
+        value: modal
+      - key: MODAL_STT_URL
+        value: https://afarhadi99--daylily-companion-transcription.us-east.modal.run
+      - key: MODAL_TTS_URL
+        value: https://afarhadi99--daylily-phone-speech.us-east.modal.run
       - key: MODAL_PHONE_TTS_URL
         value: https://afarhadi99--daylily-phone-speech.us-east.modal.run
       - key: EMBEDDINGS_PROVIDER
